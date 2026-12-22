@@ -2,8 +2,10 @@
 // 远景整图、中景云带（同图下半部羽化裁出）、前景云（fg-clouds 品红幕抠色），三层周期和幅度不同。
 // 三层合成缓存后隔帧重画；低特效时缓存静止。图没到之前用原渐变天空，到了 0.4 秒淡入，不白屏。
 // 电脑宽屏：图两侧用同一张图的模糊放大版铺满（缩小再放大 + 柔光罩），接缝处羽化，不再拉伸边缘竖条。
-// 兔子彩虹彩蛋图（assets/bunny-rainbow.js，品红幕）跟背景一起后台加载、抠成透明，Feed 彩蛋和 20 连击用它。
+// 兔子彩虹彩蛋图（assets/bunny-rainbow.js，品红幕）跟背景一起后台加载、抠成透明，Feed 彩蛋和 10/20… 连击用它。
+// 压扁图（assets/squash-assets.js，浅灰底）排在彩蛋图之后加载，抠图在 squash.js。
 import { W, H, game, drawSky } from './shared.js';
+import { loadSquash } from './squash.js';
 
 const IMG_W = 720, IMG_H = 1280;
 const OVERSCAN = 1.04; // 多放大 4%，漂浮位移时不露边
@@ -59,7 +61,7 @@ function loadBunny() {
   }).then(function (im) {
     bunny = keyMagenta(im, BUNNY_W, BUNNY_H, BUNNY_KEY);
     try { delete window.NNY_BUNNY_RAINBOW; if (window.NNY_BG) delete window.NNY_BG['bunny-rainbow']; } catch (e) {}
-  }).catch(function () {});
+  }).catch(function () {}).then(function () { setTimeout(loadSquash, 0); }); // 压扁图（约 32KB）排在彩蛋图之后
 }
 // 兔子彩虹图：抠好透明的画布（720x900，裁掉上方空白后 top 为裁掉的行数），没准备好时为 null
 export function bunnyArt() { return bunny; }
