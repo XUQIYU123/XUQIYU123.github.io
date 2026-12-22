@@ -1,6 +1,8 @@
 // 入口：场景切换、安全区保守留边、首屏 Ready。Feed/详情拆文件。
 import { W, H, CX, game } from './shared.js';
 import { createScene as createFeed } from './scenes/feed.js';
+import { loadBackgrounds } from './bg.js';
+import { warmVfx } from './vfx.js';
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 let scale = 1, ox = 0, oy = 0, paused = false, wanted = 'feed', detailScene = null, detailLoading = false;
@@ -11,12 +13,14 @@ let readyFn = null;
 const SHIFT = typeof dy === 'undefined' ? W / 2 - CX : 0;
 try { if (typeof dy !== 'undefined' && dy.deferFeedReady) readyFn = dy.deferFeedReady(); } catch (e) {}
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, game.dprCap);
   canvas.width = Math.round(window.innerWidth * dpr);
   canvas.height = Math.round(window.innerHeight * dpr);
   scale = Math.min(canvas.width / W, canvas.height / H);
   ox = (canvas.width - W * scale) / 2;
   oy = (canvas.height - H * scale) / 2;
+  // 屏幕可见范围（设计坐标），背景按它铺满
+  game.view = { x0: -ox / scale - SHIFT, y0: -oy / scale, x1: (canvas.width - ox) / scale - SHIFT, y1: (canvas.height - oy) / scale };
   if (active.onLayout) active.onLayout();
 }
 window.addEventListener('resize', resize);
@@ -77,19 +81,41 @@ document.addEventListener('visibilitychange', function () {
 if (/[?&]test\b/.test(location.search)) {
   window.__nnc = {
     shift: SHIFT, get active() { return active; }, feed: feedScene, get detail() { return detailScene; },
-    go: function (s) { wanted = s; syncScene(); }, pause: function () { paused = true; if (active.onPause) active.onPause(); }, resume: function () { paused = false; }
+    go: function (s) { wanted = s; syncScene(); }, pause: function () { paused = true; if (active.onPause) active.onPause(); }, resume: function () { paused = false; },
+    freeze: function (on) { frozen = on; }, renderOnce: function (dt) { if (dt) active.update(dt); draw(); }, degrade: degrade, resize: resize
   };
 }
-let last = performance.now(), readySent = false, avgDt = 1 / 60, slowFrames = 0;
+let last = performance.now(), readySent = false, avgDt = 1 / 60, slowTime = 0, frozen = false, settle = 1.5;
+// 分档降级（不自动恢复，免得来回切）：画布像素比 2 → 1.5 → 1，然后低特效（背景合成静态、粒子减半、水波 1 圈、无连击光晕）
+function degrade() {
+  const dev = window.devicePixelRatio || 1;
+  let step;
+  if (game.dprCap > 1.5 && dev > 1.5) { game.dprCap = 1.5; step = 'dpr1.5'; }
+  else if (game.dprCap > 1 && dev > 1) { game.dprCap = 1; step = 'dpr1'; }
+  else if (!game.lowFx) { game.lowFx = true; step = 'lowFx'; }
+  else return;
+  game.tier++; game.tierLog.push(step);
+  if (step.indexOf('dpr') === 0) resize();
+  avgDt = 1 / 60; slowTime = 0; settle = 0.4; // 换档后先等 0.4 秒再判断
+}
 function frame(now) {
   requestAnimationFrame(frame);
-  if (paused) { last = now; return; }
+  if (paused || frozen) { last = now; return; }
   const raw = (now - last) / 1000;
   const dt = Math.min(0.05, raw);
   last = now;
-  // 自动降级：平均帧间隔持续超过 22ms（低于约 45fps）就开启低特效，不自动恢复以免来回切换
-  if (!game.lowFx && raw < 0.25) { avgDt = avgDt * 0.97 + raw * 0.03; if (avgDt > 0.022 && ++slowFrames > 120) game.lowFx = true; else if (avgDt <= 0.022) slowFrames = 0; }
+  // 自动降级：平均帧间隔持续超过 20ms（低于约 50fps）累计 0.8 秒就降一档；很卡（低于约 28fps）时一次降两档。
+  // 按时间而不是帧数计：越卡帧越少，按帧数会拖到好几秒才降。
+  if (settle > 0) settle -= raw;
+  else if (!game.lowFx && raw < 0.25) {
+    avgDt = avgDt * 0.9 + raw * 0.1;
+    if (avgDt > 0.020) { slowTime += raw; if (slowTime > 0.8) { const hard = avgDt > 0.035; degrade(); if (hard) degrade(); } } else slowTime = 0;
+  }
   active.update(dt);
+  draw();
+  if (!readySent) { readySent = true; if (readyFn) readyFn(); setTimeout(function () { loadBackgrounds(); warmVfx(); }, 0); }
+}
+function draw() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (oy > 0) { // 屏幕比设计区更长：上下补天空色和草地色
     ctx.fillStyle = '#a8ddff'; ctx.fillRect(0, 0, canvas.width, Math.ceil(oy));
@@ -97,6 +123,5 @@ function frame(now) {
   }
   ctx.setTransform(scale, 0, 0, scale, ox + SHIFT * scale, oy);
   active.render(ctx);
-  if (!readySent) { readySent = true; if (readyFn) readyFn(); }
 }
 requestAnimationFrame(frame);
