@@ -44,9 +44,29 @@ for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'])
     }
     // 无平台 SDK（GitHub Pages 演示）：点 Feed 提示区进详情
     if (type === 'pointerdown' && wanted === 'feed' && typeof dy === 'undefined' && p.y > 1110 && p.y < 1260 && p.x > 90 && p.x < 510) {
-      wanted = 'detail'; syncScene(); return;
+      openDetail(); return;
     }
     active.onPointer(type, p, e);
+  });
+}
+// 网页版返回：进挑战页时记一条浏览器历史（#play），浏览器返回、侧滑、安卓返回键都回首页；
+// 画面左上角的返回键走同一条路。抖音版由平台管场景，这里不碰。
+const WEB_NAV = typeof dy === 'undefined' && typeof history !== 'undefined' && !!history.pushState;
+function baseUrl() { return location.pathname + location.search; }
+function openDetail() {
+  if (WEB_NAV && location.hash !== '#play') { try { history.pushState({ nnc: 'detail' }, '', baseUrl() + '#play'); } catch (e) {} }
+  wanted = 'detail'; syncScene();
+}
+function goBack() {
+  if (WEB_NAV && history.state && history.state.nnc === 'detail') { history.back(); return; } // popstate 再切回首页
+  if (WEB_NAV) { try { history.replaceState(null, '', baseUrl()); } catch (e) {} }
+  wanted = 'feed'; syncScene();
+}
+if (WEB_NAV) {
+  game.goBack = goBack;
+  window.addEventListener('popstate', function () {
+    wanted = location.hash === '#play' ? 'detail' : 'feed';
+    syncScene();
   });
 }
 function mount(scene) {
@@ -73,6 +93,11 @@ try {
     });
   }
 } catch (e) {}
+// 直接打开或刷新 …#play：底下补一条首页历史，返回时回首页而不是离开网站
+if (WEB_NAV && location.hash === '#play') {
+  try { history.replaceState(null, '', baseUrl()); history.pushState({ nnc: 'detail' }, '', baseUrl() + '#play'); } catch (e) {}
+  wanted = 'detail'; syncScene();
+}
 document.addEventListener('visibilitychange', function () {
   paused = document.hidden;
   if (paused && active.onPause) active.onPause();
