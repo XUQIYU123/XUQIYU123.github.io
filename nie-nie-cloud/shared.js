@@ -1,116 +1,247 @@
-// 捏捏云朵：共享状态、画法、音效。原创代码与美术。
-export const W = 720, H = 1560;
-export const game = { squishes: 0, best: 0 };
-try { game.best = Number(localStorage.getItem('cloud-best') || 0) || 0; } catch (e) {}
+// 捏捏云朵 V1.0：共享状态、存档、材质、云朵形变、画法、音效振动。原创代码与美术。
+export const W = 720, H = 1560, CX = 300; // 内容区居中 x≈300，右侧留平台 UI 安全区
+
+export const MATERIALS = {
+  cotton:     { name: '棉花云',   body: '#ffffff', shade: '#dcefff', cheek: 'rgba(255,150,170,0.75)', particle: '255,255,255', stiff: 150, damp: 9,  deform: 1.0,  goldBody: '#ffd94d', goldShade: '#f2b705' },
+  marshmallow:{ name: '棉花糖云', body: '#ffe3ee', shade: '#ffc2d9', cheek: 'rgba(255,110,160,0.8)',  particle: '255,160,200', stiff: 95,  damp: 7,  deform: 1.25, goldBody: '#ffd94d', goldShade: '#f2b705' },
+  jelly:      { name: '果冻云',   body: '#d9f4ff', shade: '#a8e2ff', cheek: 'rgba(120,190,255,0.8)',  particle: '140,210,255', stiff: 210, damp: 6,  deform: 0.9,  goldBody: '#ffd94d', goldShade: '#f2b705' }
+};
+
+// ---------- 存档（损坏可恢复，旧版 cloud-best 自动迁移） ----------
+const KEY = 'nie-cloud-v1';
+export function parseStore(raw, legacyBest) {
+  const d = { best: 0, total: 0, rounds: 0, sound: true, vibrate: true, material: 'cotton', titles: [] };
+  try {
+    const o = JSON.parse(raw || '{}');
+    if (o && typeof o === 'object') {
+      for (const k of ['best', 'total', 'rounds']) if (Number.isFinite(o[k]) && o[k] >= 0) d[k] = Math.floor(o[k]);
+      if (typeof o.sound === 'boolean') d.sound = o.sound;
+      if (typeof o.vibrate === 'boolean') d.vibrate = o.vibrate;
+      if (MATERIALS[o.material]) d.material = o.material;
+      if (Array.isArray(o.titles)) d.titles = o.titles.filter(function (t) { return typeof t === 'string'; }).slice(0, 20);
+    }
+  } catch (e) { /* 损坏用默认值 */ }
+  const lb = Number(legacyBest) || 0;
+  if (lb > d.best) d.best = lb;
+  return d;
+}
+export const game = { squishes: 0, store: null };
+try { game.store = parseStore(localStorage.getItem(KEY), localStorage.getItem('cloud-best')); }
+catch (e) { game.store = parseStore(null, 0); }
+let saveTimer = 0;
+export function saveStore(now) {
+  const write = function () { try { localStorage.setItem(KEY, JSON.stringify(game.store)); } catch (e) {} };
+  if (now) { write(); return; }
+  if (saveTimer) return;
+  saveTimer = setTimeout(function () { saveTimer = 0; write(); }, 800);
+}
 export function saveBest(score) {
-  if (score > game.best) {
-    game.best = score;
-    try { localStorage.setItem('cloud-best', String(score)); } catch (e) {}
-    return true;
-  }
+  if (score > game.store.best) { game.store.best = score; saveStore(true); return true; }
   return false;
 }
+
+// ---------- 音效（离线 MP3，池化防堆积，可关） ----------
+const pools = {}, lastPlay = {};
 import { SOUNDS } from './sounds.js';
-const sounds = {};
+function soundSrc(name) { return SOUNDS[name]; } // Pages 版内嵌音效
 export function playSound(name) {
+  if (!game.store.sound) return;
+  const now = Date.now();
+  if (lastPlay[name] && now - lastPlay[name] < 45) return;
+  lastPlay[name] = now;
   try {
-    if (!sounds[name]) { sounds[name] = new Audio(SOUNDS[name]); }
-    const a = sounds[name];
+    if (!pools[name]) pools[name] = { list: [], i: 0 };
+    const pool = pools[name];
+    let a = pool.list[pool.i % 4];
+    if (!a) { a = new Audio(soundSrc(name)); a.volume = 0.9; pool.list[pool.i % 4] = a; }
+    pool.i++;
     a.currentTime = 0;
     const p = a.play();
     if (p && p.catch) p.catch(function () {});
   } catch (e) {}
 }
-export function vibrate() {
+export function vibrate(kind) {
+  if (!game.store.vibrate) return;
   try {
-    if (typeof dy !== 'undefined' && dy.vibrateShort) dy.vibrateShort({});
-    else if (navigator.vibrate) navigator.vibrate(15);
+    if (typeof dy !== 'undefined' && dy.vibrateShort) { dy.vibrateShort({}); return; }
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate(kind === 'gold' ? [25, 40, 25] : kind === 'combo' ? 30 : 12);
+    }
   } catch (e) {}
 }
-// 云朵：squish 0..1 压扁程度，gold 金色
-export function drawCloud(ctx, x, y, r, squish, gold, blink) {
-  const sx = 1 + squish * 0.35, sy = 1 - squish * 0.38;
+
+// ---------- 云朵轮廓与局部形变 ----------
+function angDiff(a, b) { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; }
+const N = 36, UNIT = [];
+for (let i = 0; i < N; i++) {
+  const a = (i / N) * Math.PI * 2;
+  let r = 0.80
+    + 0.26 * Math.exp(-Math.pow(angDiff(a, -Math.PI / 2), 2) / 0.50)
+    + 0.16 * Math.exp(-Math.pow(angDiff(a, -Math.PI / 2 - 1.15), 2) / 0.36)
+    + 0.16 * Math.exp(-Math.pow(angDiff(a, -Math.PI / 2 + 1.15), 2) / 0.36)
+    + 0.08 * Math.exp(-Math.pow(angDiff(a, Math.PI / 2), 2) / 0.8);
+  let x = Math.cos(a) * r * 1.05, y = Math.sin(a) * r * 0.86;
+  if (y > 0.42) y = 0.42 + (y - 0.42) * 0.45;
+  UNIT.push({ a: a, x: x, y: y });
+}
+export function createCloudState(material) {
+  return { material: material || 'cotton', dents: [], squash: 0, squashVel: 0, hold: null, expr: 0 };
+}
+export function pokeCloud(st, angle, strength) {
+  const m = MATERIALS[st.material] || MATERIALS.cotton;
+  const amp = Math.min(0.48, 0.37 * (strength || 1) * m.deform);
+  let best = null;
+  for (const d of st.dents) if (Math.abs(angDiff(d.a, angle)) < 0.5) { best = d; break; }
+  if (best) { best.amp = Math.min(0.5, best.amp + amp * 0.7); best.vel = 0; best.a = angle; }
+  else if (st.dents.length < 6) st.dents.push({ a: angle, amp: amp, vel: 0 });
+  st.squashVel += 2.6 * (strength || 1);
+  st.expr = 1;
+}
+export function holdCloud(st, angle) { st.hold = angle; }
+export function releaseCloud(st) { st.hold = null; }
+export function updateCloud(st, dt) {
+  const m = MATERIALS[st.material] || MATERIALS.cotton;
+  for (let i = st.dents.length - 1; i >= 0; i--) {
+    const d = st.dents[i];
+    const target = (st.hold !== null && Math.abs(angDiff(d.a, st.hold)) < 0.6) ? 0.16 * m.deform : 0;
+    d.vel += ((target - d.amp) * m.stiff - d.vel * m.damp) * dt;
+    d.amp += d.vel * dt;
+    if (target === 0 && Math.abs(d.amp) < 0.004 && Math.abs(d.vel) < 0.02) st.dents.splice(i, 1);
+  }
+  if (st.hold !== null && !st.dents.some(function (d) { return Math.abs(angDiff(d.a, st.hold)) < 0.6; })) {
+    st.dents.push({ a: st.hold, amp: 0.05, vel: 0 });
+  }
+  st.squashVel += (-st.squash * m.stiff - st.squashVel * (m.damp + 2)) * dt;
+  st.squash += st.squashVel * dt;
+  st.squash = Math.max(-0.35, Math.min(0.6, st.squash));
+  if (st.expr > 0) st.expr = Math.max(0, st.expr - dt * 2.2);
+}
+export function cloudOutline(st, x, y, r) {
+  const sx = 1 + st.squash * 0.16, sy = 1 - st.squash * 0.20;
+  const pts = [];
+  for (const u of UNIT) {
+    let inward = 0;
+    for (const d of st.dents) {
+      const dd = angDiff(u.a, d.a);
+      inward += d.amp * Math.exp(-(dd * dd) / 0.45);
+    }
+    inward = Math.min(0.55, inward);
+    const k = 1 - inward;
+    pts.push({ x: x + u.x * r * sx * k, y: y + u.y * r * sy * k });
+  }
+  return pts;
+}
+export function drawCloud(ctx, st, x, y, r, gold, blink, happy) {
+  const m = MATERIALS[st.material] || MATERIALS.cotton;
+  const pts = cloudOutline(st, x, y, r);
   ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(sx, sy);
-  ctx.fillStyle = gold ? '#ffd94d' : '#ffffff';
+  const grad = ctx.createLinearGradient(x, y - r, x, y + r * 0.6);
+  grad.addColorStop(0, gold ? m.goldBody : m.body);
+  grad.addColorStop(1, gold ? m.goldShade : m.shade);
+  ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(-r * 0.62, r * 0.18, r * 0.52, 0, Math.PI * 2);
-  ctx.arc(0, -r * 0.22, r * 0.72, 0, Math.PI * 2);
-  ctx.arc(r * 0.62, r * 0.18, r * 0.52, 0, Math.PI * 2);
-  ctx.arc(0, r * 0.28, r * 0.62, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = gold ? '#f2b705' : '#dcefff';
-  ctx.beginPath();
-  ctx.ellipse(0, r * 0.52, r * 0.95, r * 0.22, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // 脸
-  ctx.fillStyle = '#33506b';
-  const ey = -r * 0.05, ex = r * 0.3;
+  ctx.moveTo((pts[N - 1].x + pts[0].x) / 2, (pts[N - 1].y + pts[0].y) / 2);
+  for (let i = 0; i < N; i++) {
+    const p = pts[i], q = pts[(i + 1) % N];
+    ctx.quadraticCurveTo(p.x, p.y, (p.x + q.x) / 2, (p.y + q.y) / 2);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.beginPath(); ctx.ellipse(x - r * 0.34, y - r * 0.42, r * 0.30, r * 0.16, -0.5, 0, Math.PI * 2); ctx.fill();
+  const fy = y - r * 0.02 + st.squash * r * 0.06, ex = r * 0.30, ey = fy - r * 0.08;
+  ctx.fillStyle = '#33506b'; ctx.strokeStyle = '#33506b';
+  ctx.lineWidth = Math.max(3, r * 0.045); ctx.lineCap = 'round';
   if (blink) {
-    ctx.fillRect(-ex - r * 0.09, ey, r * 0.18, r * 0.045);
-    ctx.fillRect(ex - r * 0.09, ey, r * 0.18, r * 0.045);
+    ctx.beginPath();
+    ctx.moveTo(x - ex - r * 0.09, ey); ctx.lineTo(x - ex + r * 0.09, ey);
+    ctx.moveTo(x + ex - r * 0.09, ey); ctx.lineTo(x + ex + r * 0.09, ey); ctx.stroke();
+  } else if (happy) {
+    ctx.beginPath();
+    ctx.arc(x - ex, ey + r * 0.05, r * 0.10, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.arc(x + ex, ey + r * 0.05, r * 0.10, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
   } else {
-    ctx.beginPath(); ctx.arc(-ex, ey, r * 0.075, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(ex, ey, r * 0.075, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x - ex, ey, r * 0.075, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + ex, ey, r * 0.075, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(x - ex + r * 0.025, ey - r * 0.025, r * 0.025, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + ex + r * 0.025, ey - r * 0.025, r * 0.025, 0, Math.PI * 2); ctx.fill();
   }
   ctx.strokeStyle = '#33506b';
-  ctx.lineWidth = Math.max(3, r * 0.045);
-  ctx.lineCap = 'round';
   ctx.beginPath();
-  if (squish > 0.4) ctx.arc(0, r * 0.22, r * 0.13, 0, Math.PI * 2);
-  else ctx.arc(0, r * 0.1, r * 0.18, Math.PI * 0.15, Math.PI * 0.85);
+  if (st.expr > 0.45) ctx.arc(x, fy + r * 0.20, r * 0.11, 0, Math.PI * 2);
+  else if (happy) ctx.arc(x, fy + r * 0.10, r * 0.20, Math.PI * 0.1, Math.PI * 0.9);
+  else ctx.arc(x, fy + r * 0.12, r * 0.17, Math.PI * 0.15, Math.PI * 0.85);
   ctx.stroke();
-  ctx.fillStyle = 'rgba(255,150,170,0.75)';
-  ctx.beginPath(); ctx.ellipse(-r * 0.52, r * 0.16, r * 0.14, r * 0.08, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(r * 0.52, r * 0.16, r * 0.14, r * 0.08, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = gold ? 'rgba(255,140,60,0.7)' : m.cheek;
+  ctx.beginPath(); ctx.ellipse(x - r * 0.54, fy + r * 0.14, r * 0.14, r * 0.08, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x + r * 0.54, fy + r * 0.14, r * 0.14, r * 0.08, 0, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 }
+
+// ---------- 背景 ----------
 export function drawSky(ctx, t) {
-  ctx.fillStyle = '#bfe8ff';
-  ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#a5dcff';
-  ctx.beginPath(); ctx.arc(640, 150, 150, 0, Math.PI * 2); ctx.fill();
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#a8ddff'); g.addColorStop(0.55, '#cdefff'); g.addColorStop(1, '#eaf9ff');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,243,176,0.5)';
+  ctx.beginPath(); ctx.arc(120, 170, 105, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#fff3b0';
-  ctx.beginPath(); ctx.arc(640, 150, 78, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(120, 170, 66, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  for (let i = 0; i < 14; i++) {
+    const sx = (i * 173) % 640 + 30, sy = (i * 211) % 700 + 90;
+    ctx.globalAlpha = 0.25 + 0.2 * Math.sin(t * 1.6 + i * 1.7);
+    ctx.beginPath(); ctx.arc(sx, sy, 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
   ctx.fillStyle = 'rgba(255,255,255,0.55)';
   for (let i = 0; i < 5; i++) {
-    const cx = ((i * 190 + t * (12 + i * 4)) % 900) - 90;
-    const cy = 240 + i * 250;
+    const cx = ((i * 210 + t * (10 + i * 4)) % 920) - 110, cy = 280 + i * 240;
     ctx.beginPath();
-    ctx.ellipse(cx, cy, 90, 30, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx + 55, cy + 8, 60, 24, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, 92, 30, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 56, cy + 9, 60, 24, 0, 0, Math.PI * 2);
     ctx.fill();
   }
+  const bt = (t % 17) / 17;
+  if (bt < 0.35) {
+    const bx = -60 + bt / 0.35 * 780, by = 330 + Math.sin(t * 3) * 14, flap = Math.sin(t * 14) * 10;
+    ctx.strokeStyle = 'rgba(70,110,150,0.75)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx - 24, by + flap); ctx.quadraticCurveTo(bx - 8, by - 8, bx, by);
+    ctx.quadraticCurveTo(bx + 8, by - 8, bx + 24, by + flap); ctx.stroke();
+  }
   ctx.fillStyle = '#8fd0a8';
-  ctx.beginPath(); ctx.ellipse(120, H + 60, 420, 190, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(90, H + 70, 430, 200, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#74c292';
-  ctx.beginPath(); ctx.ellipse(620, H + 80, 420, 210, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(640, H + 90, 430, 220, 0, 0, Math.PI * 2); ctx.fill();
 }
+
+// ---------- UI / 粒子 ----------
 export function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
 export function drawButton(ctx, b, label, color) {
+  ctx.fillStyle = 'rgba(29,78,121,0.16)';
+  roundRect(ctx, b.x, b.y + 7, b.w, b.h, b.h / 2); ctx.fill();
   ctx.fillStyle = color || '#ff7d9c';
-  roundRect(ctx, b.x, b.y, b.w, b.h, b.h / 2);
-  ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 44px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  roundRect(ctx, b.x, b.y, b.w, b.h, b.h / 2); ctx.fill();
+  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 44px sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(label, b.x + b.w / 2, b.y + b.h / 2 + 2);
 }
 export function inRect(p, b) { return p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h; }
-export function makeParticles(list, x, y, gold) {
-  for (let i = 0; i < 14; i++) {
-    const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 260;
-    list.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 120, life: 0.7, r: 6 + Math.random() * 10, gold: gold });
+const PARTICLE_CAP = 220;
+export function makeParticles(list, x, y, kind, count) {
+  const m = MATERIALS[game.store.material] || MATERIALS.cotton;
+  const rgb = kind === 'gold' ? '255,190,40' : kind === 'rainbow' ? null : m.particle;
+  const n = count || 14;
+  for (let i = 0; i < n && list.length < PARTICLE_CAP; i++) {
+    const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 280;
+    list.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 130, life: 0.75, r: 6 + Math.random() * 10, rgb: rgb, star: kind !== 'normal', hue: Math.floor(Math.random() * 360) });
   }
 }
 export function tickParticles(list, dt) {
@@ -122,7 +253,78 @@ export function tickParticles(list, dt) {
 }
 export function drawParticles(ctx, list) {
   for (const p of list) {
-    ctx.fillStyle = p.gold ? 'rgba(255,190,40,' + Math.min(1, p.life * 2) + ')' : 'rgba(255,255,255,' + Math.min(1, p.life * 2) + ')';
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    const alpha = Math.min(1, p.life * 2);
+    ctx.fillStyle = p.rgb ? 'rgba(' + p.rgb + ',' + alpha + ')' : 'hsla(' + p.hue + ',90%,65%,' + alpha + ')';
+    if (p.star) {
+      const r = p.r * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - r); ctx.quadraticCurveTo(p.x, p.y, p.x + r, p.y);
+      ctx.quadraticCurveTo(p.x, p.y, p.x, p.y + r); ctx.quadraticCurveTo(p.x, p.y, p.x - r, p.y);
+      ctx.quadraticCurveTo(p.x, p.y, p.x, p.y - r); ctx.fill();
+    } else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); }
   }
+}
+export function drawRainbow(ctx, x, y, r, alpha) {
+  const cols = ['#ff8fa3', '#ffb35c', '#ffe066', '#8fd694', '#6fc3ff', '#b39dff'];
+  ctx.save(); ctx.globalAlpha = alpha; ctx.lineWidth = 13;
+  for (let i = 0; i < cols.length; i++) {
+    ctx.strokeStyle = cols[i];
+    ctx.beginPath(); ctx.arc(x, y, r - i * 14, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+  }
+  ctx.restore();
+}
+export const toggleBtns = {
+  sound: { x: 36, y: 120, w: 92, h: 92 },
+  vibrate: { x: 144, y: 120, w: 92, h: 92 }
+};
+export function drawToggles(ctx) {
+  const items = [['sound', '♪', game.store.sound], ['vibrate', '≋', game.store.vibrate]];
+  for (const it of items) {
+    const b = toggleBtns[it[0]];
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    roundRect(ctx, b.x, b.y, b.w, b.h, 28); ctx.fill();
+    ctx.fillStyle = it[2] ? '#1d4e79' : '#b9c9d6';
+    ctx.font = 'bold 46px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(it[1], b.x + b.w / 2, b.y + b.h / 2 + 2);
+    if (!it[2]) {
+      ctx.strokeStyle = '#ff5d73'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(b.x + 18, b.y + b.h - 18); ctx.lineTo(b.x + b.w - 18, b.y + 18); ctx.stroke();
+    }
+  }
+}
+export function hitToggle(p) {
+  if (inRect(p, toggleBtns.sound)) { game.store.sound = !game.store.sound; saveStore(true); return 'sound'; }
+  if (inRect(p, toggleBtns.vibrate)) { game.store.vibrate = !game.store.vibrate; saveStore(true); if (game.store.vibrate) vibrate('combo'); return 'vibrate'; }
+  return null;
+}
+export const materialBtns = ['cotton', 'marshmallow', 'jelly'].map(function (k, i) {
+  return { key: k, x: CX - 176 + i * 124, y: 1300, w: 108, h: 92 };
+});
+export function drawMaterials(ctx) {
+  for (const b of materialBtns) {
+    const m = MATERIALS[b.key], on = game.store.material === b.key;
+    ctx.fillStyle = on ? '#1d4e79' : 'rgba(255,255,255,0.85)';
+    roundRect(ctx, b.x, b.y, b.w, b.h, 28); ctx.fill();
+    ctx.fillStyle = m.body;
+    ctx.beginPath(); ctx.ellipse(b.x + b.w / 2, b.y + 34, 30, 19, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = on ? '#ffffff' : '#33688f';
+    ctx.font = 'bold 27px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(m.name, b.x + b.w / 2, b.y + 70);
+  }
+}
+export function hitMaterial(p) {
+  for (const b of materialBtns) if (inRect(p, b)) {
+    game.store.material = b.key; saveStore(true); return b.key;
+  }
+  return null;
+}
+export function titleFor(s) {
+  if (s.score >= 55) return { title: '传说级捏云大师', copy: '云朵已经开始害怕你了！' };
+  if (s.maxCombo >= 20) return { title: '连击小天才', copy: '手指快得像在弹钢琴。' };
+  if (s.score >= 40) return { title: '云朵终结者', copy: '你的手指今天表现得相当出色。' };
+  if (s.gold >= 5) return { title: '淘金捏云师', copy: '金云朵一朵都没逃掉。' };
+  if (s.score >= 28) return { title: '超级软乎乎', copy: '今天的烦恼已经被你捏走了一部分。' };
+  if (s.score >= 18) return { title: '云朵爱好者', copy: '捏一捏，心情好一点。' };
+  if (s.score >= 8) return { title: '初级捏云师', copy: '云朵说：再用力一点点。' };
+  return { title: '云朵新朋友', copy: '没关系，云朵还在等你。' };
 }

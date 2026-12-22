@@ -1,48 +1,83 @@
-// Feed 场景：仅独立单击，捏云朵即时反馈。进详情用平台主按钮。
-import { W, game, drawCloud, drawSky, playSound, vibrate, makeParticles, tickParticles, drawParticles } from '../shared.js';
+// Feed 场景：单击/长按/滑动捏云，局部形变即时反馈。进详情用平台主按钮。
+import { CX, game, saveStore, createCloudState, pokeCloud, holdCloud, releaseCloud, updateCloud, drawCloud, drawSky, drawRainbow, playSound, vibrate, makeParticles, tickParticles, drawParticles, drawToggles, hitToggle, drawMaterials, hitMaterial } from '../shared.js';
 export function createScene() {
-  let squish = 0, vel = 0, t = 0, particles = [], pop = 1;
-  const cx = 300, cy = 760, r = 190;
+  let t = 0, particles = [], pop = 0, bunny = 0, rainbow = 0, downId = null;
+  const cx = CX, cy = 760, r = 195;
+  const cloud = createCloudState(game.store.material);
+  function syncMaterial() { cloud.material = game.store.material; }
   return {
-    mount: function () {},
-    unmount: function () { particles = []; },
+    mount: syncMaterial,
+    unmount: function () { particles = []; releaseCloud(cloud); downId = null; },
     onLayout: function () {},
     update: function (dt) {
       t += dt;
-      vel += (-squish * 160 - vel * 9) * dt;
-      squish += vel * dt;
+      updateCloud(cloud, dt);
       tickParticles(particles, dt);
+      if (bunny > 0) bunny -= dt;
+      if (rainbow > 0) rainbow -= dt;
       return true;
     },
-    onPointer: function (type, p) {
-      if (type !== 'pointerdown') return;
-      const dx = p.x - cx, dy = p.y - cy;
-      if (dx * dx + dy * dy < (r * 1.25) * (r * 1.25)) {
-        squish = 1; vel = 0; pop = (pop % 3) + 1;
-        game.squishes++;
-        playSound('pop' + pop);
-        vibrate();
-        makeParticles(particles, p.x, p.y, false);
+    onPointer: function (type, p, e) {
+      const dx = p.x - cx, dy = p.y - (cy + Math.sin(t * 2) * 12);
+      const dist = Math.hypot(dx, dy), angle = Math.atan2(dy, dx);
+      if (type === 'pointerdown') {
+        if (hitToggle(p)) return;
+        const mat = hitMaterial(p);
+        if (mat) { syncMaterial(); pokeCloud(cloud, -Math.PI / 2, 0.8); playSound('pop1'); return; }
+        if (dist < r * 1.3) {
+          downId = e && e.pointerId !== undefined ? e.pointerId : 1;
+          pokeCloud(cloud, angle, 1);
+          holdCloud(cloud, angle);
+          game.squishes++; game.store.total++; saveStore();
+          pop = (pop % 3) + 1;
+          playSound('pop' + pop);
+          vibrate();
+          makeParticles(particles, p.x, p.y, 'normal');
+          if (game.squishes % 25 === 0) { bunny = 1.6; rainbow = 1.6; makeParticles(particles, cx, cy - r, 'rainbow', 26); playSound('gold'); }
+        }
+      } else if (type === 'pointermove') {
+        if (downId !== null && dist < r * 1.5) holdCloud(cloud, angle); // 滑动拖拽形变
+      } else if (type === 'pointerup' || type === 'pointercancel') {
+        downId = null; releaseCloud(cloud);
       }
     },
     render: function (ctx) {
       drawSky(ctx, t);
+      drawToggles(ctx);
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#1d4e79';
-      ctx.font = 'bold 92px sans-serif';
-      ctx.fillText('捏捏云朵', 300, 330);
-      ctx.font = '42px sans-serif';
-      ctx.fillStyle = '#33688f';
-      ctx.fillText('点一下，捏扁它', 300, 430);
+      ctx.fillStyle = '#1d4e79'; ctx.font = 'bold 92px sans-serif';
+      ctx.fillText('捏捏云朵', CX, 350);
+      ctx.font = '42px sans-serif'; ctx.fillStyle = '#33688f';
+      ctx.fillText('点一下，捏扁它', CX, 445);
       const bob = Math.sin(t * 2) * 12;
-      drawCloud(ctx, cx, cy + bob, r, Math.max(0, Math.min(1, squish)), false, (t % 3.4) > 3.25);
+      if (rainbow > 0) drawRainbow(ctx, cx, cy + bob, r * 1.55, Math.min(1, rainbow));
+      if (bunny > 0) drawBunny(ctx, cx, cy + bob - r * 0.78, Math.min(1, (1.6 - bunny) * 4));
+      drawCloud(ctx, cloud, cx, cy + bob, r, false, (t % 3.4) > 3.25, bunny > 0);
       drawParticles(ctx, particles);
-      ctx.fillStyle = '#1d4e79';
-      ctx.font = 'bold 48px sans-serif';
-      ctx.fillText('已捏 ' + game.squishes + ' 下', 300, 1080);
-      ctx.font = '38px sans-serif';
-      ctx.fillStyle = '#33688f';
-      ctx.fillText('进详情，30秒捏个够', 300, 1160);
-    }
+      ctx.fillStyle = '#1d4e79'; ctx.font = 'bold 48px sans-serif';
+      ctx.fillText('已捏 ' + game.squishes + ' 下', CX, 1090);
+      ctx.font = '38px sans-serif'; ctx.fillStyle = '#33688f';
+      ctx.fillText('进详情，30秒捏个够', CX, 1170);
+      drawMaterials(ctx);
+    },
+    _state: function () { return { squishes: game.squishes, dents: cloud.dents.length, squash: cloud.squash, bunny: bunny > 0 }; }
   };
+}
+function drawBunny(ctx, x, y, k) { // 彩蛋：小兔探头
+  ctx.save();
+  ctx.translate(x, y + (1 - k) * 60);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.ellipse(-34, -78, 20, 52, -0.18, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(34, -78, 20, 52, 0.18, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffc2d9';
+  ctx.beginPath(); ctx.ellipse(-34, -78, 10, 36, -0.18, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(34, -78, 10, 36, 0.18, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(0, 0, 56, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#33506b';
+  ctx.beginPath(); ctx.arc(-20, -6, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(20, -6, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ff8fab';
+  ctx.beginPath(); ctx.ellipse(0, 8, 8, 6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }

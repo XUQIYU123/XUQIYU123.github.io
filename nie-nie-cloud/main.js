@@ -26,10 +26,21 @@ function toDesign(e) {
   const py = (e.clientY - r.top) / r.height * canvas.height;
   return { x: (px - ox) / scale, y: (py - oy) / scale };
 }
+let lastDown = { t: 0, x: -999, y: -999 };
 for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
   canvas.addEventListener(type, function (e) {
     const p = toDesign(e);
-    if (p && active.onPointer) active.onPointer(type, p, e);
+    if (!p || !active.onPointer) return;
+    if (type === 'pointerdown') { // 防触摸/鼠标双发重复计数
+      const now = performance.now();
+      if (now - lastDown.t < 40 && Math.hypot(p.x - lastDown.x, p.y - lastDown.y) < 6) return;
+      lastDown = { t: now, x: p.x, y: p.y };
+    }
+    // 无平台 SDK（GitHub Pages 演示）：点 Feed 提示区进详情
+    if (type === 'pointerdown' && wanted === 'feed' && typeof dy === 'undefined' && p.y > 1110 && p.y < 1260 && p.x > 90 && p.x < 510) {
+      wanted = 'detail'; syncScene(); return;
+    }
+    active.onPointer(type, p, e);
   });
 }
 function mount(scene) {
