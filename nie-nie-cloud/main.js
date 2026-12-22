@@ -1,5 +1,5 @@
 // 入口：场景切换、安全区保守留边、首屏 Ready。Feed/详情拆文件。
-import { W, H } from './shared.js';
+import { W, H, game } from './shared.js';
 import { createScene as createFeed } from './scenes/feed.js';
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -61,18 +61,32 @@ try {
   if (typeof dy !== 'undefined' && dy.onLifecycleChange) {
     dy.onLifecycleChange(function (state) {
       paused = !state.visible;
+      if (paused && active.onPause) active.onPause();
       wanted = state.scene || 'feed';
       if (!paused) syncScene();
     });
   }
 } catch (e) {}
-document.addEventListener('visibilitychange', function () { paused = document.hidden; });
-let last = performance.now(), readySent = false;
+document.addEventListener('visibilitychange', function () {
+  paused = document.hidden;
+  if (paused && active.onPause) active.onPause();
+});
+// 自动化测试入口：仅在地址带 ?test 时挂出，正式玩家看不到
+if (/[?&]test\b/.test(location.search)) {
+  window.__nnc = {
+    get active() { return active; }, feed: feedScene, get detail() { return detailScene; },
+    go: function (s) { wanted = s; syncScene(); }, pause: function () { paused = true; if (active.onPause) active.onPause(); }, resume: function () { paused = false; }
+  };
+}
+let last = performance.now(), readySent = false, avgDt = 1 / 60, slowFrames = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (paused) { last = now; return; }
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const raw = (now - last) / 1000;
+  const dt = Math.min(0.05, raw);
   last = now;
+  // 自动降级：平均帧间隔持续超过 22ms（低于约 45fps）就开启低特效，不自动恢复以免来回切换
+  if (!game.lowFx && raw < 0.25) { avgDt = avgDt * 0.97 + raw * 0.03; if (avgDt > 0.022 && ++slowFrames > 120) game.lowFx = true; else if (avgDt <= 0.022) slowFrames = 0; }
   active.update(dt);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#bfe8ff';
