@@ -1,6 +1,8 @@
 // 背景：三张 Premium 3D 梦幻云世界场景图（Feed 天空乐园 / Detail 云海 / Result 日落），分层视差漂浮。
 // 远景整图、中景云带（同图下半部羽化裁出）、前景云（fg-clouds 品红幕抠色），三层周期和幅度不同。
 // 三层合成缓存后隔帧重画；低特效时缓存静止。图没到之前用原渐变天空，到了 0.4 秒淡入，不白屏。
+// 电脑宽屏：图两侧用同一张图的模糊放大版铺满（缩小再放大 + 柔光罩），接缝处羽化，不再拉伸边缘竖条。
+// 兔子彩虹彩蛋图（assets/bunny-rainbow.js，品红幕）跟背景一起后台加载、抠成透明，Feed 彩蛋和 20 连击用它。
 import { W, H, game, drawSky } from './shared.js';
 
 const IMG_W = 720, IMG_H = 1280;
@@ -18,7 +20,8 @@ export const BG_LAYERS = [
   { px: 7, py: 6, ax: 18, ay: 8 }
 ];
 const src = {}, bands = {};
-let fg = null, status = 'idle', readyAt = 0;
+let fg = null, status = 'idle', readyAt = 0, bunny = null;
+const blurs = {};
 
 function loadImg(url) {
   return new Promise(function (res, rej) {
@@ -41,21 +44,52 @@ export function loadBackgrounds() {
     const keys = ['bg-feed', 'bg-detail', 'bg-result', 'fg-clouds'];
     return Promise.all(keys.map(function (k) { return loadImg(d[k]).then(function (im) { src[k] = im; }); }));
   }).then(function () {
-    fg = keyMagenta(src['fg-clouds']);
+    fg = keyMagenta(src['fg-clouds'], IMG_W, IMG_H, FG_KEY);
     status = 'ready'; readyAt = performance.now();
     try { delete window.NNY_BG; } catch (e) {}
-  }).catch(function () { status = 'failed'; }); // 失败就一直用渐变天空，不影响玩
+    loadBunny();
+  }).catch(function () { status = 'failed'; loadBunny(); }); // 失败就一直用渐变天空，不影响玩
+}
+// 彩蛋图约 35KB，背景之后再拉；没到或失败时场景里用原来的手绘小兔和彩虹
+function loadBunny() {
+  import('./assets/bunny-rainbow.js').then(function () {
+    const url = window.NNY_BUNNY_RAINBOW || (window.NNY_BG && window.NNY_BG['bunny-rainbow']);
+    if (!url) throw new Error('bunny missing');
+    return loadImg(url);
+  }).then(function (im) {
+    bunny = keyMagenta(im, BUNNY_W, BUNNY_H, BUNNY_KEY);
+    try { delete window.NNY_BUNNY_RAINBOW; if (window.NNY_BG) delete window.NNY_BG['bunny-rainbow']; } catch (e) {}
+  }).catch(function () {});
+}
+// 兔子彩虹图：抠好透明的画布（720x900，裁掉上方空白后 top 为裁掉的行数），没准备好时为 null
+export function bunnyArt() { return bunny; }
+// 画兔子彩虹：(x, y) 是整张图（720x900）的中心，w 是显示宽度；life 从 dur 倒数到 0。
+// 前 0.28 秒弹出（略过冲），最后 0.35 秒淡出，中间轻轻上下浮动。
+export function drawBunnyArt(ctx, x, y, w, life, dur, maxAlpha) {
+  if (!bunny || life <= 0) return false;
+  const age = dur - life, u = Math.min(1, age / 0.28);
+  const pop = u < 1 ? 1 + 2.2 * Math.pow(u - 1, 3) + 1.2 * Math.pow(u - 1, 2) : 1; // easeOutBack
+  const a = Math.min(1, life / 0.35, age / 0.12) * (maxAlpha || 1);
+  const k = w / BUNNY_W * pop, bob = Math.sin(age * 5) * 6;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.translate(x, y + bob + (1 - Math.min(1, u)) * 40);
+  ctx.scale(k, k);
+  ctx.drawImage(bunny.canvas, -BUNNY_W / 2, -BUNNY_H / 2 + bunny.top);
+  ctx.restore();
+  return true;
 }
 
 // 品红幕抠色：按“红蓝高、绿低”的程度算透明度，半透明边缘按 C = aF + (1-a)K 还原前景色，去掉品红溢色
-const KEY = [229, 23, 203];
-function keyMagenta(im) {
+// 两张图的品红幕颜色不同，各用实测的幕色
+const FG_KEY = [229, 23, 203], BUNNY_KEY = [240, 0, 150], BUNNY_W = 720, BUNNY_H = 900;
+function keyMagenta(im, IW, IH, KEY) {
   const c = document.createElement('canvas');
-  c.width = IMG_W; c.height = IMG_H;
+  c.width = IW; c.height = IH;
   const g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(im, 0, 0, IMG_W, IMG_H);
-  const d = g.getImageData(0, 0, IMG_W, IMG_H), p = d.data;
-  let top = IMG_H;
+  g.drawImage(im, 0, 0, IW, IH);
+  const d = g.getImageData(0, 0, IW, IH), p = d.data;
+  let top = IH;
   for (let i = 0; i < p.length; i += 4) {
     const r = p[i], gg = p[i + 1], b = p[i + 2];
     const m = Math.min(r, b) - gg;
@@ -67,14 +101,14 @@ function keyMagenta(im) {
       p[i + 2] = clamp8((b - (1 - a) * KEY[2]) / a);
     }
     p[i + 3] = Math.round(a * 255);
-    const row = (i >> 2) / IMG_W | 0;
+    const row = (i >> 2) / IW | 0;
     if (row < top) top = row;
   }
   g.putImageData(d, 0, 0);
   top = Math.max(0, top - 2);
-  const out = document.createElement('canvas'); // 只留有云的部分，少画一大片透明
-  out.width = IMG_W; out.height = IMG_H - top;
-  out.getContext('2d').drawImage(c, 0, top, IMG_W, IMG_H - top, 0, 0, IMG_W, IMG_H - top);
+  const out = document.createElement('canvas'); // 只留有内容的部分，少画一大片透明
+  out.width = IW; out.height = IH - top;
+  out.getContext('2d').drawImage(c, 0, top, IW, IH - top, 0, 0, IW, IH - top);
   return { canvas: out, top: top };
 }
 function clamp8(v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
@@ -136,10 +170,8 @@ function paintLayers(c, scene, t, v, cs) {
   const left = (v.x0 + v.x1) / 2 - iw / 2, top = (v.y0 + v.y1) / 2 - ih / 2;
   g.setTransform(cs, 0, 0, cs, -v.x0 * cs, -v.y0 * cs);
   g.globalAlpha = 1;
-  if (iw < vw + 40) { // 屏幕比图宽（桌面浏览器）：两侧用图的边缘竖条拉满，不露色带
-    g.drawImage(img, 0, 0, 3, IMG_H, v.x0 - 30, top, left - v.x0 + 32, ih);
-    g.drawImage(img, IMG_W - 3, 0, 3, IMG_H, left + iw - 2, top, v.x1 - left - iw + 32, ih);
-  }
+  const wide = iw < vw + 8; // 屏幕比图宽（电脑浏览器）；手机上图比屏宽，不走这里
+  if (wide) drawSides(g, scene, v, left, iw, 0); // 先铺满整屏，图两侧不露色带
   let o = layerOffset(0, t);
   g.drawImage(img, left + o.x, top + o.y, iw, ih);
   const b = bandOf(scene);
@@ -150,14 +182,69 @@ function paintLayers(c, scene, t, v, cs) {
     g.globalAlpha = S.fg;
     g.drawImage(fg.canvas, left + o.x, top + fg.top * k + o.y, iw, fg.canvas.height * k);
   }
+  g.globalAlpha = 1;
+  if (wide) drawSides(g, scene, v, left, iw, SEAM); // 再盖一遍两侧，接缝羽化，漂浮的云层边缘也被柔化
   bgStats.repaints++;
 }
-// 测试用：素材状态与前景抠色抽样
-export function _bgDebug() {
-  let fgAlpha = null;
-  if (fg) {
-    const g = fg.canvas.getContext('2d', { willReadFrequently: true });
-    fgAlpha = { sky: g.getImageData(360, 2, 1, 1).data[3], cloud: g.getImageData(560, fg.canvas.height - 60, 1, 1).data[3], top: fg.top };
+
+// ---------- 宽屏两侧：模糊填充 ----------
+// 逐级减半缩到 45x80（每级都是 2x2 平均，不出锯齿），再放大回 180x320，相当于一次大半径模糊；
+// 支持 ctx.filter 的浏览器再加一道 blur。最后罩一层柔白，让中间的清晰画面更突出。每个场景只做一次。
+const SEAM = 36; // 接缝羽化宽度（设计像素）
+function blurOf(scene) {
+  if (blurs[scene]) return blurs[scene];
+  let cur = src[BG_SCENES[scene].key], w = IMG_W, h = IMG_H;
+  while (w > 45) {
+    const n = document.createElement('canvas');
+    n.width = Math.max(1, w >> 1); n.height = Math.max(1, h >> 1);
+    const ng = n.getContext('2d'); ng.imageSmoothingEnabled = true;
+    ng.drawImage(cur, 0, 0, w, h, 0, 0, n.width, n.height);
+    cur = n; w = n.width; h = n.height;
   }
-  return { status: status, scenes: Object.keys(BG_SCENES).filter(bgReady), fg: fgAlpha };
+  const out = document.createElement('canvas');
+  out.width = 180; out.height = 320;
+  const og = out.getContext('2d');
+  og.imageSmoothingEnabled = true;
+  if ('filter' in og) og.filter = 'blur(3px)';
+  og.drawImage(cur, -6, -10, 192, 340); // 略微放大，模糊后边缘不发暗
+  if ('filter' in og) og.filter = 'none';
+  og.fillStyle = 'rgba(255,255,255,0.22)';
+  og.fillRect(0, 0, 180, 320);
+  blurs[scene] = out;
+  return out;
+}
+// feather=0：整屏铺模糊底；feather>0：只画两侧条带，在清晰图边缘内侧 feather 宽度内渐隐
+function drawSides(g, scene, v, left, iw, feather) {
+  const b = blurOf(scene), vw = v.x1 - v.x0, vh = v.y1 - v.y0;
+  const kc = Math.max(vw / 180, vh / 320); // 模糊图按 cover 铺满可见区
+  const bw = 180 * kc, bh = 320 * kc, bx = (v.x0 + v.x1) / 2 - bw / 2, by = (v.y0 + v.y1) / 2 - bh / 2;
+  if (!feather) { g.drawImage(b, bx, by, bw, bh); return; }
+  if (left - v.x0 < 4) return; // 两侧几乎没空出来：不羽化，免得把清晰图边缘糊掉
+  const right = left + iw, N = 8, step = feather / N;
+  slice(g, b, bx, by, kc, v.x0, left, v.y0, vh, 1); // 两侧实底
+  slice(g, b, bx, by, kc, right, v.x1, v.y0, vh, 1);
+  for (let i = 0; i < N; i++) { // 接缝：往图内侧分 8 段渐隐
+    const a = 1 - (i + 0.5) / N;
+    slice(g, b, bx, by, kc, left + i * step, left + (i + 1) * step, v.y0, vh, a);
+    slice(g, b, bx, by, kc, right - (i + 1) * step, right - i * step, v.y0, vh, a);
+  }
+}
+// 模糊图在 [x0,x1] 的竖条，按 alpha 叠上去
+function slice(g, b, bx, by, kc, x0, x1, y0, h, alpha) {
+  if (x1 - x0 <= 0) return;
+  g.globalAlpha = alpha;
+  g.drawImage(b, (x0 - bx) / kc, (y0 - by) / kc, (x1 - x0) / kc, h / kc, x0, y0, x1 - x0 + (alpha < 1 ? 0.5 : 0), h);
+  g.globalAlpha = 1;
+}
+// 测试用：素材状态与抠色抽样（拷到临时小画布上读，不在正式画布上回读像素）
+function alphaAt(c, x, y) {
+  const t = document.createElement('canvas'); t.width = 1; t.height = 1;
+  const g = t.getContext('2d', { willReadFrequently: true });
+  g.drawImage(c, x, y, 1, 1, 0, 0, 1, 1);
+  return g.getImageData(0, 0, 1, 1).data[3];
+}
+export function _bgDebug() {
+  const fgAlpha = fg ? { sky: alphaAt(fg.canvas, 360, 2), cloud: alphaAt(fg.canvas, 560, fg.canvas.height - 60), top: fg.top } : null;
+  const bunnyA = bunny ? { corner: alphaAt(bunny.canvas, 2, bunny.canvas.height - 3), face: alphaAt(bunny.canvas, 360, 470 - bunny.top), top: bunny.top } : null;
+  return { status: status, scenes: Object.keys(BG_SCENES).filter(bgReady), fg: fgAlpha, bunny: bunnyA, blurs: Object.keys(blurs) };
 }
