@@ -300,6 +300,12 @@ function skyBase(s) {
 }
 export function drawSky(ctx, t) {
   const s = ctx.getTransform ? Math.round(ctx.getTransform().a * 100) / 100 : 1;
+  const v = game.view;
+  if (v && (v.x0 < -SKY_PAD || v.x1 > W + SKY_PAD)) { // 超宽屏：缓存外面补同色竖向渐变（纯色填充），不拉伸太阳和山坡
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#a8ddff'); g.addColorStop(0.55, '#cdefff'); g.addColorStop(1, '#eaf9ff');
+    ctx.fillStyle = g; ctx.fillRect(v.x0, 0, v.x1 - v.x0, H);
+  }
   ctx.drawImage(skyBase(s || 1), -SKY_PAD, 0, W + SKY_PAD * 2, H);
   if (game.lowFx) return; // 低性能模式：只保留静态天空
   ctx.fillStyle = 'rgba(255,255,255,0.8)';
