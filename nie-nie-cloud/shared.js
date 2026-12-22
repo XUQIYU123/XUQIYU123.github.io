@@ -26,7 +26,8 @@ export function parseStore(raw, legacyBest) {
   if (lb > d.best) d.best = lb;
   return d;
 }
-export const game = { squishes: 0, store: null, lowFx: false }; // lowFx：帧率持续偏低时自动降低特效
+// lowFx：帧率持续偏低时自动降低特效；dprCap：画布像素比上限（2 → 1.5 → 1 逐档降）；view：屏幕可见范围（设计坐标）
+export const game = { squishes: 0, store: null, lowFx: false, dprCap: 2, tier: 0, tierLog: [], view: { x0: 0, y0: 0, x1: W, y1: H } };
 try { game.store = parseStore(localStorage.getItem(KEY), localStorage.getItem('cloud-best')); }
 catch (e) { game.store = parseStore(null, 0); }
 let saveTimer = 0;
@@ -222,7 +223,6 @@ export function drawCloud(ctx, st, x, y, r, gold, blink, happy) {
       tri(ctx, img, s10, s11, s01, p10, p11, p01);
     }
   }
-  if (gold) { ctx.fillStyle = '#fff3b0'; ctx.font = 'bold ' + Math.round(r * 0.42) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('★', x + w * 0.36, y - h * 0.38); }
   ctx.restore();
 }
 function drawCloudVector(ctx, st, x, y, r, gold, blink, happy) {
@@ -344,37 +344,13 @@ export function drawButton(ctx, b, label, color) {
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(label, b.x + b.w / 2, b.y + b.h / 2 + 2);
 }
+// 文字描一圈柔白边：背景换成场景图后，深蓝字在粉色、绿色区域也看得清
+export function haloText(ctx, text, x, y, lw) {
+  ctx.lineJoin = 'round'; ctx.lineWidth = lw || 10; ctx.strokeStyle = 'rgba(255,255,255,0.82)';
+  ctx.strokeText(text, x, y); ctx.fillText(text, x, y);
+}
 export function inRect(p, b) { return p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h; }
-const PARTICLE_CAP = 150;
-export function makeParticles(list, x, y, kind, count) {
-  const m = MATERIALS[game.store.material] || MATERIALS.cotton;
-  const rgb = kind === 'gold' ? '255,190,40' : kind === 'rainbow' ? null : m.particle;
-  const n = Math.round((count || 14) * (game.lowFx ? 0.5 : 1));
-  for (let i = 0; i < n && list.length < PARTICLE_CAP; i++) {
-    const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 280;
-    list.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 130, life: 0.75, r: 6 + Math.random() * 10, rgb: rgb, star: kind !== 'normal', hue: Math.floor(Math.random() * 360) });
-  }
-}
-export function tickParticles(list, dt) {
-  for (let i = list.length - 1; i >= 0; i--) {
-    const p = list[i];
-    p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 520 * dt;
-    if (p.life <= 0) list.splice(i, 1);
-  }
-}
-export function drawParticles(ctx, list) {
-  for (const p of list) {
-    const alpha = Math.min(1, p.life * 2);
-    ctx.fillStyle = p.rgb ? 'rgba(' + p.rgb + ',' + alpha + ')' : 'hsla(' + p.hue + ',90%,65%,' + alpha + ')';
-    if (p.star) {
-      const r = p.r * 1.5;
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.y - r); ctx.quadraticCurveTo(p.x, p.y, p.x + r, p.y);
-      ctx.quadraticCurveTo(p.x, p.y, p.x, p.y + r); ctx.quadraticCurveTo(p.x, p.y, p.x - r, p.y);
-      ctx.quadraticCurveTo(p.x, p.y, p.x, p.y - r); ctx.fill();
-    } else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); }
-  }
-}
+// 点击粒子特效见 vfx.js（粒子池 + 材质特效），这里不再画普通圆点
 export function drawRainbow(ctx, x, y, r, alpha) {
   const cols = ['#ff8fa3', '#ffb35c', '#ffe066', '#8fd694', '#6fc3ff', '#b39dff'];
   ctx.save(); ctx.globalAlpha = alpha; ctx.lineWidth = 13;

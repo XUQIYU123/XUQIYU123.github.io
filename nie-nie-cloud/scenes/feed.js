@@ -1,18 +1,20 @@
 // Feed 场景：单击/长按/滑动捏云，局部形变即时反馈。进详情用平台主按钮。
-import { CX, game, saveStore, createCloudState, pokeCloud, holdCloud, releaseCloud, updateCloud, drawCloud, drawSky, drawRainbow, playSound, vibrate, makeParticles, tickParticles, drawParticles, drawToggles, hitToggle, drawMaterials, hitMaterial } from '../shared.js';
+import { CX, game, saveStore, createCloudState, pokeCloud, holdCloud, releaseCloud, updateCloud, drawCloud, drawRainbow, haloText, playSound, vibrate, drawToggles, hitToggle, drawMaterials, hitMaterial } from '../shared.js';
+import { drawBackdrop } from '../bg.js';
+import { burst, bloom, tickVfx, drawVfx, clearVfx, warmVfx, vfxCount } from '../vfx.js';
 export function createScene() {
-  let t = 0, particles = [], pop = 0, bunny = 0, rainbow = 0, downId = null;
+  let t = 0, pop = 0, bunny = 0, rainbow = 0, downId = null;
   const cx = CX, cy = 780, r = 215;
   const cloud = createCloudState(game.store.material);
   function syncMaterial() { cloud.material = game.store.material; }
   return {
-    mount: syncMaterial,
-    unmount: function () { particles = []; releaseCloud(cloud); downId = null; },
+    mount: function () { syncMaterial(); warmVfx(); },
+    unmount: function () { clearVfx(); releaseCloud(cloud); downId = null; },
     onLayout: function () {},
     update: function (dt) {
       t += dt;
       updateCloud(cloud, dt);
-      tickParticles(particles, dt);
+      tickVfx(dt);
       if (bunny > 0) bunny -= dt;
       if (rainbow > 0) rainbow -= dt;
       return true;
@@ -32,8 +34,8 @@ export function createScene() {
           pop = (pop % 3) + 1;
           playSound('pop' + pop);
           vibrate();
-          makeParticles(particles, p.x, p.y, 'normal');
-          if (game.squishes % 25 === 0) { bunny = 1.6; rainbow = 1.6; makeParticles(particles, cx, cy - r, 'rainbow', 26); playSound('gold'); }
+          burst(p.x, p.y, cloud.material, { scale: 1.2 }); // 特效从点击位置出发
+          if (game.squishes % 25 === 0) { bunny = 1.6; rainbow = 1.6; bloom(cx, cy - r * 0.55); playSound('gold'); }
         }
       } else if (type === 'pointermove') {
         if (downId !== null && dist < r * 1.5) holdCloud(cloud, angle); // 滑动拖拽形变
@@ -42,25 +44,25 @@ export function createScene() {
       }
     },
     render: function (ctx) {
-      drawSky(ctx, t);
+      drawBackdrop(ctx, 'feed', t);
       drawToggles(ctx);
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#1d4e79'; ctx.font = 'bold 92px sans-serif';
-      ctx.fillText('捏捏云朵', CX, 350);
+      haloText(ctx, '捏捏云朵', CX, 350, 12);
       ctx.font = '42px sans-serif'; ctx.fillStyle = '#33688f';
-      ctx.fillText('点一下，捏扁它', CX, 445);
+      haloText(ctx, '点一下，捏扁它', CX, 445);
       const bob = Math.sin(t * 2) * 12;
       if (rainbow > 0) drawRainbow(ctx, cx, cy + bob, r * 1.55, Math.min(1, rainbow));
       if (bunny > 0) drawBunny(ctx, cx, cy + bob - r * 0.78, Math.min(1, (1.6 - bunny) * 4));
       drawCloud(ctx, cloud, cx, cy + bob, r, false, (t % 3.4) > 3.25, bunny > 0);
-      drawParticles(ctx, particles);
+      drawVfx(ctx, 470); // 标题和副标题以下才画特效
       ctx.fillStyle = '#1d4e79'; ctx.font = 'bold 48px sans-serif';
-      ctx.fillText('已捏 ' + game.squishes + ' 下', CX, 1090);
+      haloText(ctx, '已捏 ' + game.squishes + ' 下', CX, 1090);
       ctx.font = '38px sans-serif'; ctx.fillStyle = '#33688f';
-      ctx.fillText('进详情，30秒捏个够', CX, 1170);
+      haloText(ctx, '进详情，30秒捏个够', CX, 1170);
       drawMaterials(ctx);
     },
-    _state: function () { return { squishes: game.squishes, dents: cloud.dents.length, squash: cloud.squash, bunny: bunny > 0 }; }
+    _state: function () { return { squishes: game.squishes, dents: cloud.dents.length, squash: cloud.squash, bunny: bunny > 0, particles: vfxCount() }; }
   };
 }
 function drawBunny(ctx, x, y, k) { // 彩蛋：小兔探头

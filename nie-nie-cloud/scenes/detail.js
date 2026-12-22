@@ -1,12 +1,16 @@
 // 详情页：30秒挑战（连击/金云/彩蛋）+ 结算海报（可保存）。单手点按。
-import { CX, game, saveBest, saveStore, createCloudState, pokeCloud, updateCloud, drawCloud, drawSky, drawRainbow, drawButton, inRect, roundRect, playSound, vibrate, makeParticles, tickParticles, drawParticles, drawToggles, hitToggle, drawMaterials, hitMaterial, titleFor } from '../shared.js';
+import { CX, game, saveBest, saveStore, createCloudState, pokeCloud, updateCloud, drawCloud, drawRainbow, drawButton, haloText, inRect, roundRect, playSound, vibrate, drawToggles, hitToggle, drawMaterials, hitMaterial, titleFor } from '../shared.js';
+import { drawBackdrop, bgImage } from '../bg.js';
+import { burst, milestone, tickVfx, drawVfx, drawEdgePulse, clearVfx, warmVfx, vfxCount, comboTier } from '../vfx.js';
 const ROUND = 30, COMBO_WINDOW = 1.1, GOLD_CHANCE = 0.07;
 // 云朵活动范围：内容区 0..600（右侧留给平台按钮），云朵边缘不越过 20..580
 const EDGE_L = 20, EDGE_R = 580;
+// 计时条和分数栏占 y < 360：特效和飘字都不进这块
+const UI_TOP = 360, FLOAT_MIN = 392;
 export function createScene() {
   let state = 'ready', t = 0, left = ROUND, score = 0, clicks = 0, goldCount = 0;
   let combo = 0, maxCombo = 0, comboLeft = 0, rainbow = 0, overCount = 0;
-  let clouds = [], particles = [], floats = [], pop = 0, newBest = false, spawnIn = 0, posterErr = false;
+  let clouds = [], floats = [], pop = 0, newBest = false, spawnIn = 0, posterErr = false;
   const hero = createCloudState(game.store.material);
   const startBtn = { x: CX - 190, y: 1050, w: 380, h: 110 };
   const againBtn = { x: CX - 190, y: 1245, w: 380, h: 104 };
@@ -30,7 +34,7 @@ export function createScene() {
   function start() {
     state = 'play'; left = ROUND; score = 0; clicks = 0; goldCount = 0;
     combo = 0; maxCombo = 0; comboLeft = 0; rainbow = 0;
-    clouds = []; particles = []; floats = []; spawnIn = 0; newBest = false; posterErr = false; closePoster();
+    clouds = []; floats = []; clearVfx(); spawnIn = 0; newBest = false; posterErr = false; closePoster();
     for (let i = 0; i < 4; i++) { if (spawn()) clouds[clouds.length - 1].y = 460 + i * 195; }
   }
   function over() {
@@ -58,26 +62,27 @@ export function createScene() {
     pop = (pop % 3) + 1;
     playSound(c.gold ? 'gold' : 'pop' + pop);
     vibrate(c.gold ? 'gold' : combo % 5 === 0 ? 'combo' : undefined);
-    makeParticles(particles, c.x, c.y, c.gold ? 'gold' : combo >= 10 ? 'rainbow' : 'normal', combo >= 10 ? 22 : 14);
-    floats.push({ x: c.x, y: c.y - c.r, text: '+' + gain, life: 0.8, gold: c.gold });
-    if (combo === 5 || combo === 10 || combo === 20) {
-      floats.push({ x: CX, y: 430, text: combo + ' 连击！', life: 1.0, gold: true, big: true });
+    burst(p.x, p.y, c.st.material, { gold: c.gold, combo: combo }); // 特效从点击位置出发，连击越高越华丽
+    floats.push({ x: c.x, y: Math.max(FLOAT_MIN + 70, c.y - c.r), text: '+' + gain, life: 0.8, gold: c.gold });
+    if (combo === 5 || combo === 10 || (combo >= 20 && combo % 10 === 0)) {
+      milestone(combo, p.x, p.y);
+      floats.push({ x: CX, y: 440, text: combo + ' 连击！', life: 1.0, gold: true, big: true, size: combo === 5 ? 56 : combo === 10 ? 64 : 72 });
       if (combo >= 10) rainbow = 1.8;
       playSound('gold');
     }
   }
   return {
-    mount: function () { hero.material = game.store.material; },
-    unmount: function () { particles = []; closePoster(); },
+    mount: function () { hero.material = game.store.material; warmVfx(); },
+    unmount: function () { clearVfx(); closePoster(); },
     // 切后台：挑战中转为暂停，回来后由玩家点一下继续，不自动续跑
     onPause: function () { if (state === 'play') state = 'pause'; },
     onLayout: function () {},
     update: function (dt) {
       t += dt;
       updateCloud(hero, dt);
-      tickParticles(particles, dt);
+      tickVfx(dt);
       if (rainbow > 0) rainbow -= dt;
-      for (let i = floats.length - 1; i >= 0; i--) { floats[i].y -= 90 * dt; floats[i].life -= dt; if (floats[i].life <= 0) floats.splice(i, 1); }
+      for (let i = floats.length - 1; i >= 0; i--) { if (!floats[i].big) floats[i].y = Math.max(FLOAT_MIN, floats[i].y - 90 * dt); floats[i].life -= dt; if (floats[i].life <= 0) floats.splice(i, 1); }
       if (state === 'play') {
         left -= dt;
         if (comboLeft > 0) { comboLeft -= dt; if (comboLeft <= 0) combo = 0; }
@@ -121,40 +126,41 @@ export function createScene() {
       }
     },
     render: function (ctx) {
-      drawSky(ctx, t);
+      drawBackdrop(ctx, state === 'over' ? 'result' : 'detail', t);
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       if (state === 'ready') {
         drawToggles(ctx);
         ctx.fillStyle = '#1d4e79'; ctx.font = 'bold 84px sans-serif';
-        ctx.fillText('30秒捏云挑战', CX, 330);
+        haloText(ctx, '30秒捏云挑战', CX, 330);
         ctx.font = '40px sans-serif'; ctx.fillStyle = '#33688f';
-        ctx.fillText('点云朵捏扁它，金云 +5 分', CX, 430);
-        ctx.fillText('连着捏有连击奖励', CX, 492);
+        haloText(ctx, '点云朵捏扁它，金云 +5 分', CX, 430);
+        haloText(ctx, '连着捏有连击奖励', CX, 492);
         drawCloud(ctx, hero, CX, 770 + Math.sin(t * 2) * 12, 180, false, (t % 3.4) > 3.25, false);
         drawButton(ctx, startBtn, '开始捏');
-        if (game.store.best > 0) { ctx.fillStyle = '#33688f'; ctx.font = '38px sans-serif'; ctx.fillText('最高 ' + game.store.best + ' 分', CX, 1225); }
+        if (game.store.best > 0) { ctx.fillStyle = '#33688f'; ctx.font = '38px sans-serif'; haloText(ctx, '最高 ' + game.store.best + ' 分', CX, 1225); }
         drawMaterials(ctx);
       } else if (state === 'play' || state === 'pause') {
         if (rainbow > 0) drawRainbow(ctx, CX, 760, 330, Math.min(0.85, rainbow));
         for (const c of clouds) drawCloud(ctx, c.st, c.x, c.y, c.r, c.gold, false, combo >= 10);
-        drawParticles(ctx, particles);
+        drawVfx(ctx, UI_TOP);
         for (const f of floats) {
           ctx.fillStyle = f.gold ? '#e89b00' : '#1d4e79';
-          ctx.font = f.big ? 'bold 64px sans-serif' : 'bold 52px sans-serif';
-          ctx.fillText(f.text, f.x, f.y);
+          ctx.font = f.big ? 'bold ' + f.size + 'px sans-serif' : 'bold 52px sans-serif';
+          haloText(ctx, f.text, f.x, f.y);
         }
+        drawEdgePulse(ctx, game.view);
         ctx.fillStyle = 'rgba(255,255,255,0.85)';
         roundRect(ctx, 56, 215, 488, 34, 17); ctx.fill();
         ctx.fillStyle = left < 6 ? '#ff5d73' : '#ff9fb5';
         if (left > 0) { roundRect(ctx, 56, 215, Math.max(34, 488 * left / ROUND), 34, 17); ctx.fill(); }
         ctx.fillStyle = '#1d4e79'; ctx.font = 'bold 56px sans-serif'; ctx.textAlign = 'left';
-        ctx.fillText(score + ' 分', 56, 315);
+        haloText(ctx, score + ' 分', 56, 315);
         ctx.textAlign = 'right';
-        ctx.fillText(Math.ceil(left) + ' 秒', 544, 315);
+        haloText(ctx, Math.ceil(left) + ' 秒', 544, 315);
         ctx.textAlign = 'center';
         if (combo >= 3) {
-          ctx.fillStyle = '#e89b00'; ctx.font = 'bold 46px sans-serif';
-          ctx.fillText(combo + ' 连击', CX, 315);
+          ctx.fillStyle = '#e89b00'; ctx.font = 'bold 38px sans-serif'; // 两位数分数和秒数时也不挤
+          haloText(ctx, combo + ' 连击', CX, 315);
         }
         if (state === 'pause') {
           ctx.fillStyle = 'rgba(20,50,80,0.45)'; ctx.fillRect(0, 0, 720, 1560);
@@ -169,7 +175,7 @@ export function createScene() {
       }
     },
     _state: function () {
-      return { state: state, score: score, clicks: clicks, gold: goldCount, combo: combo, maxCombo: maxCombo, left: left, clouds: clouds.length, overCount: overCount, particles: particles.length };
+      return { state: state, score: score, clicks: clicks, gold: goldCount, combo: combo, maxCombo: maxCombo, left: left, clouds: clouds.length, overCount: overCount, particles: vfxCount(), tier: comboTier(combo), floatMinY: floats.reduce(function (m, f) { return Math.min(m, f.y); }, 9999) };
     },
     _start: start, _hitFirst: function () { const c = clouds.find(function (o) { return !o.dead; }); if (c) hitCloud(c, { x: c.x, y: c.y }); return !!c; }
   };
@@ -223,7 +229,9 @@ export function drawPoster(ctx, ox, oy, s, st, t, newBest, standalone) {
   const tt = titleFor(st);
   ctx.save();
   ctx.translate(ox, oy); ctx.scale(s, s);
-  if (standalone) { // 海报自带背景
+  const bgi = standalone ? bgImage('result') : null;
+  if (bgi) ctx.drawImage(bgi, 0, 0, 600, 1067); // 海报用日落背景（同为 9:16）
+  else if (standalone) { // 海报自带背景
     const g = ctx.createLinearGradient(0, 0, 0, 1067);
     g.addColorStop(0, '#a8ddff'); g.addColorStop(1, '#eaf9ff');
     ctx.fillStyle = g; ctx.fillRect(0, 0, 600, 1067);
