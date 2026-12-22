@@ -1,6 +1,6 @@
 // 详情页：30秒挑战（连击/金云/彩蛋）+ 结算海报（可保存）。单手点按。
 import { CX, game, saveBest, saveStore, createCloudState, pokeCloud, updateCloud, drawCloud, drawRainbow, drawButton, haloText, inRect, roundRect, playSound, vibrate, drawToggles, hitToggle, drawMaterials, hitMaterial, titleFor } from '../shared.js';
-import { drawBackdrop, bgImage } from '../bg.js';
+import { drawBackdrop, bgImage, drawBunnyArt, bunnyArt } from '../bg.js';
 import { burst, milestone, tickVfx, drawVfx, drawEdgePulse, clearVfx, warmVfx, vfxCount, comboTier } from '../vfx.js';
 const ROUND = 30, COMBO_WINDOW = 1.1, GOLD_CHANCE = 0.07;
 // 云朵活动范围：内容区 0..600（右侧留给平台按钮），云朵边缘不越过 20..580
@@ -9,7 +9,8 @@ const EDGE_L = 20, EDGE_R = 580;
 const UI_TOP = 360, FLOAT_MIN = 392;
 export function createScene() {
   let state = 'ready', t = 0, left = ROUND, score = 0, clicks = 0, goldCount = 0;
-  let combo = 0, maxCombo = 0, comboLeft = 0, rainbow = 0, overCount = 0;
+  let combo = 0, maxCombo = 0, comboLeft = 0, rainbow = 0, egg = 0, overCount = 0;
+  const EGG = 2.0; // 20 连击起（20/30/40…）的兔子彩虹，10 连击仍是手绘彩虹
   let clouds = [], floats = [], pop = 0, newBest = false, spawnIn = 0, posterErr = false;
   const hero = createCloudState(game.store.material);
   const startBtn = { x: CX - 190, y: 1050, w: 380, h: 110 };
@@ -33,7 +34,7 @@ export function createScene() {
   }
   function start() {
     state = 'play'; left = ROUND; score = 0; clicks = 0; goldCount = 0;
-    combo = 0; maxCombo = 0; comboLeft = 0; rainbow = 0;
+    combo = 0; maxCombo = 0; comboLeft = 0; rainbow = 0; egg = 0;
     clouds = []; floats = []; clearVfx(); spawnIn = 0; newBest = false; posterErr = false; closePoster();
     for (let i = 0; i < 4; i++) { if (spawn()) clouds[clouds.length - 1].y = 460 + i * 195; }
   }
@@ -67,7 +68,7 @@ export function createScene() {
     if (combo === 5 || combo === 10 || (combo >= 20 && combo % 10 === 0)) {
       milestone(combo, p.x, p.y);
       floats.push({ x: CX, y: 440, text: combo + ' 连击！', life: 1.0, gold: true, big: true, size: combo === 5 ? 56 : combo === 10 ? 64 : 72 });
-      if (combo >= 10) rainbow = 1.8;
+      if (combo >= 20 && bunnyArt()) { egg = EGG; rainbow = 0; } else if (combo >= 10) rainbow = 1.8; // 新图没到时 20 连击照旧用手绘彩虹
       playSound('gold');
     }
   }
@@ -82,6 +83,7 @@ export function createScene() {
       updateCloud(hero, dt);
       tickVfx(dt);
       if (rainbow > 0) rainbow -= dt;
+      if (egg > 0) egg -= dt;
       for (let i = floats.length - 1; i >= 0; i--) { if (!floats[i].big) floats[i].y = Math.max(FLOAT_MIN, floats[i].y - 90 * dt); floats[i].life -= dt; if (floats[i].life <= 0) floats.splice(i, 1); }
       if (state === 'play') {
         left -= dt;
@@ -141,6 +143,7 @@ export function createScene() {
         drawMaterials(ctx);
       } else if (state === 'play' || state === 'pause') {
         if (rainbow > 0) drawRainbow(ctx, CX, 760, 330, Math.min(0.85, rainbow));
+        if (egg > 0) drawBunnyArt(ctx, CX, 730, 500, egg, EGG, 0.92); // 画在云朵后面，不挡点击目标
         for (const c of clouds) drawCloud(ctx, c.st, c.x, c.y, c.r, c.gold, false, combo >= 10);
         drawVfx(ctx, UI_TOP);
         for (const f of floats) {
@@ -175,7 +178,7 @@ export function createScene() {
       }
     },
     _state: function () {
-      return { state: state, score: score, clicks: clicks, gold: goldCount, combo: combo, maxCombo: maxCombo, left: left, clouds: clouds.length, overCount: overCount, particles: vfxCount(), tier: comboTier(combo), floatMinY: floats.reduce(function (m, f) { return Math.min(m, f.y); }, 9999) };
+      return { state: state, score: score, clicks: clicks, gold: goldCount, combo: combo, maxCombo: maxCombo, left: left, clouds: clouds.length, overCount: overCount, particles: vfxCount(), tier: comboTier(combo), egg: egg > 0, floatMinY: floats.reduce(function (m, f) { return Math.min(m, f.y); }, 9999) };
     },
     _start: start, _hitFirst: function () { const c = clouds.find(function (o) { return !o.dead; }); if (c) hitCloud(c, { x: c.x, y: c.y }); return !!c; }
   };
