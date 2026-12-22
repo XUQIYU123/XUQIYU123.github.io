@@ -1,5 +1,6 @@
 // 捏捏云朵 V1.0：共享状态、存档、材质、云朵形变、画法、音效振动。原创代码与美术。
 import { SPRITE_COTTON, SPRITE_MARSHMALLOW, SPRITE_JELLY, SPRITE_GOLD } from './sprites.js';
+import { squashArt } from './squash.js';
 export const W = 720, H = 1560, CX = 300; // 内容区居中 x≈300，右侧留平台 UI 安全区
 
 export const MATERIALS = {
@@ -87,7 +88,35 @@ for (let i = 0; i < N; i++) {
   UNIT.push({ a: a, x: x, y: y });
 }
 export function createCloudState(material) {
-  return { material: material || 'cotton', dents: [], squash: 0, squashVel: 0, hold: null, expr: 0 };
+  return { material: material || 'cotton', dents: [], squash: 0, squashVel: 0, hold: null, expr: 0,
+    flat: 0, flatVel: 0, idle: 9, maxed: 0, popping: 0, popEvt: false, sqA: 0 };
+}
+// 越捏越扁：flat 0（原样）→ 1（最扁，高度约剩一半、横向摊开）。每点一下加 amt；
+// 停手 FLAT_WAIT 秒后像果冻一样慢慢鼓回来（1～2 秒，最后轻晃）；压到最扁时淡入压扁图，停 FLAT_HOLD 秒后“噗”地弹回原形。
+const FLAT_WAIT = 0.5, FLAT_HOLD = 0.7;
+export function flattenCloud(st, amt) {
+  if (st.maxed > 0 || st.popping > 0) return false; // 最扁停留和弹回途中不再加
+  st.flat = Math.min(1, Math.max(0, st.flat) + amt); st.flatVel = 0; st.idle = 0;
+  if (st.flat >= 1) { st.maxed = FLAT_HOLD; return true; }
+  return false;
+}
+// 挑战页：被点中的云直接压到某个程度（连击越高越扁，≥1 时显示压扁图），它随后就消失，不走弹回
+export function setFlat(st, v) { st.flat = Math.min(1, v); st.flatVel = 0; st.idle = 0; if (v >= 1) st.maxed = 9; }
+function updateFlat(st, dt) {
+  st.idle += dt;
+  const showArt = st.maxed > 0;
+  if (st.maxed > 0) {
+    st.maxed -= dt;
+    if (st.maxed <= 0) { st.maxed = 0; st.popping = 0.9; st.popEvt = true; st.flatVel = -2; } // 噗：弹回
+  } else if (st.popping > 0 || st.idle > FLAT_WAIT) {
+    const K = st.popping > 0 ? 70 : 10, D = st.popping > 0 ? 6.5 : 3.9; // 弹回快而弹；平时慢慢鼓回，阻尼比约 0.6
+    st.flatVel += (-st.flat * K - st.flatVel * D) * dt;
+    st.flat += st.flatVel * dt;
+    st.flat = Math.max(-0.22, st.flat);
+    if (st.popping > 0) st.popping = Math.max(0, st.popping - dt);
+    if (Math.abs(st.flat) < 0.002 && Math.abs(st.flatVel) < 0.01) { st.flat = 0; st.flatVel = 0; }
+  }
+  st.sqA = showArt ? Math.min(1, st.sqA + dt / 0.15) : Math.max(0, st.sqA - dt / 0.12);
 }
 // 弹簧参数（阻尼比 ζ = damp / (2√stiff)）：棉花云 ζ≈0.55 过冲约 13%；棉花糖云更深更慢；果冻云 ζ≈0.35 更弹、有果冻晃动。
 // 按压分两段：同一帧先凹下 40%（即时反馈），再用 PRESS 秒按到峰值，之后交给弹簧回弹。
@@ -126,6 +155,7 @@ export function updateCloud(st, dt) {
   st.squash += st.squashVel * dt;
   st.squash = Math.max(-0.35, Math.min(0.6, st.squash));
   if (st.expr > 0) st.expr = Math.max(0, st.expr - dt * 2.2);
+  updateFlat(st, dt);
 }
 export function cloudOutline(st, x, y, r) {
   const sx = 1 + st.squash * 0.16, sy = 1 - st.squash * 0.20;
@@ -186,14 +216,51 @@ function tri(ctx, img, s0, s1, s2, d0, d1, d2) {
   if (x1 > x0 && y1 > y0) ctx.drawImage(img, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
   ctx.restore();
 }
+// 精灵图里云朵本体占的框（0～1 的比例，去掉透明留白），压扁时以本体底边为支点、和压扁图对齐用
+const BOXES = {};
+function spriteBox(key, img) {
+  if (BOXES[key]) return BOXES[key];
+  let box = { cx: 0.5, by: 0.97, cw: 0.9, ch: 0.8 };
+  try {
+    const n = 128, c = document.createElement('canvas'); c.width = n; c.height = n;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, n, n);
+    const d = g.getImageData(0, 0, n, n).data;
+    let l = n, t = n, rr = -1, b = -1;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (d[(y * n + x) * 4 + 3] > 60) { if (x < l) l = x; if (x > rr) rr = x; if (y < t) t = y; if (y > b) b = y; }
+    if (rr > l && b > t) box = { cx: (l + rr + 1) / 2 / n, by: (b + 1) / n, cw: (rr - l + 1) / n, ch: (b - t + 1) / n };
+  } catch (e) {}
+  BOXES[key] = box;
+  return box;
+}
+const FLAT_X = 1.3, ART_Y = 0.8; // 最扁时横向 1.3 倍；压扁图再纵向压 0.8，和压扁到底的原图接得上
 export function drawCloud(ctx, st, x, y, r, gold, blink, happy) {
   const key = gold ? 'gold' : st.material;
-  if (!spriteReady(key)) { drawCloudVector(ctx, st, x, y, r, gold, blink, happy); return; }
+  const f = st.flat || 0;
+  if (!spriteReady(key)) {
+    const fsx0 = 1 + f * 0.30, fsy0 = 1 - f * 0.44, by0 = y + r * 0.6;
+    ctx.save(); ctx.translate(x, by0); ctx.scale(fsx0, fsy0); ctx.translate(-x, -by0);
+    drawCloudVector(ctx, st, x, y, r, gold, blink, happy); ctx.restore(); return;
+  }
   const img = SPRITES[key];
   const w = r * 2.05, h = w * img.naturalHeight / img.naturalWidth;
+  // 越捏越扁：以云朵本体底边为支点，横向摊开、纵向压低；最扁时的高度按压扁图算，切图时不跳；鼓回过冲时略高略窄
+  const box = spriteBox(key, img), sq = gold ? null : squashArt(st.material);
+  const ax = x + (box.cx - 0.5) * w, ay = y + (box.by - 0.5) * h;
+  const fyMax = sq ? Math.max(0.55, Math.min(0.85, FLAT_X * (sq.h / sq.w) * ART_Y * (box.cw * w) / (box.ch * h))) : 0.56;
+  const fsx = 1 + f * (FLAT_X - 1), fsy = 1 - f * (1 - fyMax);
   ctx.save();
   ctx.fillStyle = 'rgba(60,110,160,0.18)';
-  ctx.beginPath(); ctx.ellipse(x, y + h * 0.46, w * 0.34 * (1 + st.squash * 0.2), r * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x, y + h * 0.46, w * 0.34 * (1 + st.squash * 0.2) * fsx, r * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+  if (sq && st.sqA > 0) { // 压扁图：和压扁后的云同宽、底边对齐，按 sqA 淡入，原图同时淡出
+    const aw = box.cw * w * fsx * (1 + st.squash * 0.14), ah = aw * sq.h / sq.w * ART_Y * (1 - st.squash * 0.18);
+    ctx.save();
+    ctx.globalAlpha *= st.sqA;
+    ctx.drawImage(sq.canvas, ax - aw / 2, ay - ah, aw, ah);
+    ctx.restore();
+    if (st.sqA >= 1) { ctx.restore(); return; }
+    ctx.globalAlpha *= 1 - st.sqA;
+  }
+  if (f !== 0) { ctx.translate(ax, ay); ctx.scale(fsx, fsy); ctx.translate(-ax, -ay); }
   const active = st.dents.length > 0 || Math.abs(st.squash) > 0.02;
   if (!active || game.lowFx) {
     const sx = 1 + st.squash * 0.14, sy = 1 - st.squash * 0.18;
