@@ -188,17 +188,20 @@ export function drawCloud(ctx, st, x, y, r, gold, blink, happy) {
 }
 
 // ---------- 背景 ----------
-// 静态部分（渐变、太阳、山坡）按当前缩放画一次缓存，每帧只贴图，省掉整屏渐变填充
+// 静态部分（渐变、太阳、山坡）按当前缩放画一次缓存，每帧只贴图，省掉整屏渐变填充。
+// 缓存比设计区左右各宽 SKY_PAD，屏幕比设计区宽时两侧也是天空，不会露出色带。
+const SKY_PAD = 240;
 let skyCache = null, skyScale = 0;
 function skyBase(s) {
   if (skyCache && skyScale === s) return skyCache;
   const c = document.createElement('canvas');
-  c.width = Math.ceil(W * s); c.height = Math.ceil(H * s);
+  c.width = Math.ceil((W + SKY_PAD * 2) * s); c.height = Math.ceil(H * s);
   const g2 = c.getContext('2d');
   g2.scale(s, s);
+  g2.translate(SKY_PAD, 0);
   const g = g2.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, '#a8ddff'); g.addColorStop(0.55, '#cdefff'); g.addColorStop(1, '#eaf9ff');
-  g2.fillStyle = g; g2.fillRect(0, 0, W, H);
+  g2.fillStyle = g; g2.fillRect(-SKY_PAD, 0, W + SKY_PAD * 2, H);
   g2.fillStyle = 'rgba(255,243,176,0.5)';
   g2.beginPath(); g2.arc(120, 170, 105, 0, Math.PI * 2); g2.fill();
   g2.fillStyle = '#fff3b0';
@@ -212,7 +215,7 @@ function skyBase(s) {
 }
 export function drawSky(ctx, t) {
   const s = ctx.getTransform ? Math.round(ctx.getTransform().a * 100) / 100 : 1;
-  ctx.drawImage(skyBase(s || 1), 0, 0, W, H);
+  ctx.drawImage(skyBase(s || 1), -SKY_PAD, 0, W + SKY_PAD * 2, H);
   if (game.lowFx) return; // 低性能模式：只保留静态天空
   ctx.fillStyle = 'rgba(255,255,255,0.8)';
   for (let i = 0; i < 14; i++) {
