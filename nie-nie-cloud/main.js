@@ -1,5 +1,5 @@
 // 入口：场景切换、安全区保守留边、首屏 Ready。Feed/详情拆文件。
-import { W, H, game } from './shared.js';
+import { W, H, CX, game } from './shared.js';
 import { createScene as createFeed } from './scenes/feed.js';
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -7,6 +7,8 @@ let scale = 1, ox = 0, oy = 0, paused = false, wanted = 'feed', detailScene = nu
 const feedScene = createFeed();
 let active = feedScene;
 let readyFn = null;
+// 抖音里右侧有平台按钮，内容中心放在 x=CX；网页版（没有平台 SDK）右侧没有按钮，整体右移到正中间
+const SHIFT = typeof dy === 'undefined' ? W / 2 - CX : 0;
 try { if (typeof dy !== 'undefined' && dy.deferFeedReady) readyFn = dy.deferFeedReady(); } catch (e) {}
 function resize() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -24,7 +26,7 @@ function toDesign(e) {
   if (!r.width || !r.height) return null;
   const px = (e.clientX - r.left) / r.width * canvas.width;
   const py = (e.clientY - r.top) / r.height * canvas.height;
-  return { x: (px - ox) / scale, y: (py - oy) / scale };
+  return { x: (px - ox) / scale - SHIFT, y: (py - oy) / scale };
 }
 let lastDown = { t: 0, x: -999, y: -999 };
 for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
@@ -74,7 +76,7 @@ document.addEventListener('visibilitychange', function () {
 // 自动化测试入口：仅在地址带 ?test 时挂出，正式玩家看不到
 if (/[?&]test\b/.test(location.search)) {
   window.__nnc = {
-    get active() { return active; }, feed: feedScene, get detail() { return detailScene; },
+    shift: SHIFT, get active() { return active; }, feed: feedScene, get detail() { return detailScene; },
     go: function (s) { wanted = s; syncScene(); }, pause: function () { paused = true; if (active.onPause) active.onPause(); }, resume: function () { paused = false; }
   };
 }
@@ -89,9 +91,11 @@ function frame(now) {
   if (!game.lowFx && raw < 0.25) { avgDt = avgDt * 0.97 + raw * 0.03; if (avgDt > 0.022 && ++slowFrames > 120) game.lowFx = true; else if (avgDt <= 0.022) slowFrames = 0; }
   active.update(dt);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#bfe8ff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.setTransform(scale, 0, 0, scale, ox, oy);
+  if (oy > 0) { // 屏幕比设计区更长：上下补天空色和草地色
+    ctx.fillStyle = '#a8ddff'; ctx.fillRect(0, 0, canvas.width, Math.ceil(oy));
+    ctx.fillStyle = '#74c292'; ctx.fillRect(0, Math.floor(oy + H * scale), canvas.width, Math.ceil(oy) + 1);
+  }
+  ctx.setTransform(scale, 0, 0, scale, ox + SHIFT * scale, oy);
   active.render(ctx);
   if (!readySent) { readySent = true; if (readyFn) readyFn(); }
 }

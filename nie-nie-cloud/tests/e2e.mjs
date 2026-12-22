@@ -25,6 +25,7 @@ async function openPage(browser, w, h, dpr) {
 // 设计坐标（720×1560）换算成 CSS 坐标，走真实的指针事件路径
 async function tapDesign(page, x, y) {
   const p = await page.evaluate(([x, y]) => {
+    x += window.__nnc.shift || 0; // 网页版整体右移居中
     const c = document.getElementById('game');
     const r = c.getBoundingClientRect();
     const s = Math.min(c.width / 720, c.height / 1560);
