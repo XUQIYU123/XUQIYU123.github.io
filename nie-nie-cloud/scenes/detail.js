@@ -1,37 +1,32 @@
 // 详情页：30秒挑战（连击/金云/彩蛋）+ 结算海报（可保存）。单手点按。
 import { CX, game, saveBest, saveStore, createCloudState, pokeCloud, updateCloud, drawCloud, drawSky, drawRainbow, drawButton, inRect, roundRect, playSound, vibrate, makeParticles, tickParticles, drawParticles, drawToggles, hitToggle, drawMaterials, hitMaterial, titleFor } from '../shared.js';
-const ROUND = 30, COMBO_WINDOW = 1.1, GOLD_CHANCE = 0.07;
-// 云朵活动范围：内容区 0..600（右侧留给平台按钮），云朵边缘不越过 20..580
-const EDGE_L = 20, EDGE_R = 580;
+const ROUND = 30, COMBO_WINDOW = 1.1;
 export function createScene() {
   let state = 'ready', t = 0, left = ROUND, score = 0, clicks = 0, goldCount = 0;
   let combo = 0, maxCombo = 0, comboLeft = 0, rainbow = 0, overCount = 0;
-  let clouds = [], particles = [], floats = [], pop = 0, newBest = false, spawnIn = 0, posterErr = false;
+  let clouds = [], particles = [], floats = [], pop = 0, newBest = false, spawnIn = 0, saved = false;
   const hero = createCloudState(game.store.material);
   const startBtn = { x: CX - 190, y: 1050, w: 380, h: 110 };
   const againBtn = { x: CX - 190, y: 1245, w: 380, h: 104 };
   const posterBtn = { x: CX - 190, y: 1375, w: 380, h: 92 };
   function spawn() {
-    // 金云：低概率，同屏最多 1 朵
-    const gold = !clouds.some(function (o) { return o.gold && !o.dead; }) && Math.random() < GOLD_CHANCE;
+    const gold = Math.random() < 0.07 && !clouds.some(function (o) { return o.gold && !o.dead; });
     for (let tries = 0; tries < 8; tries++) {
-      const r = gold ? 76 : 86 + Math.random() * 32;
       const c = {
-        x: EDGE_L + r + Math.random() * (EDGE_R - EDGE_L - 2 * r), y: 1220 + Math.random() * 110,
-        r: r,
+        x: 105 + Math.random() * 390, y: 1220 + Math.random() * 110,
+        r: gold ? 76 : 86 + Math.random() * 32,
         vy: -(95 + Math.random() * 75), vx: (Math.random() - 0.5) * 46,
         gold: gold, dead: 0, st: createCloudState(game.store.material)
       };
       const overlap = clouds.some(function (o) { return !o.dead && Math.hypot(o.x - c.x, o.y - c.y) < (o.r + c.r) * 0.9; });
-      if (!overlap) { clouds.push(c); return true; }
+      if (!overlap || tries === 7) { clouds.push(c); return; }
     }
-    return false; // 没有空位就不生成，下次再试，不叠放
   }
   function start() {
     state = 'play'; left = ROUND; score = 0; clicks = 0; goldCount = 0;
     combo = 0; maxCombo = 0; comboLeft = 0; rainbow = 0;
-    clouds = []; particles = []; floats = []; spawnIn = 0; newBest = false; posterErr = false; closePoster();
-    for (let i = 0; i < 4; i++) { if (spawn()) clouds[clouds.length - 1].y = 460 + i * 195; }
+    clouds = []; particles = []; floats = []; spawnIn = 0; newBest = false; saved = false;
+    for (let i = 0; i < 4; i++) { spawn(); clouds[i].y = 460 + i * 195; }
   }
   function over() {
     if (state !== 'play') return; // 结算只触发一次
@@ -68,9 +63,8 @@ export function createScene() {
   }
   return {
     mount: function () { hero.material = game.store.material; },
-    unmount: function () { particles = []; closePoster(); },
-    // 切后台：挑战中转为暂停，回来后由玩家点一下继续，不自动续跑
-    onPause: function () { if (state === 'play') state = 'pause'; },
+    onPause: function () { if (state === 'play') left = Math.max(left, 0); },
+    unmount: function () { particles = []; },
     onLayout: function () {},
     update: function (dt) {
       t += dt;
@@ -90,9 +84,8 @@ export function createScene() {
         updateCloud(c.st, dt);
         if (state === 'play' && !c.dead) {
           c.y += c.vy * dt; c.x += c.vx * dt;
-          const lo = EDGE_L + c.r, hi = EDGE_R - c.r;
-          if (c.x < lo || c.x > hi) c.vx = -c.vx;
-          c.x = Math.max(lo, Math.min(hi, c.x));
+          if (c.x < 95 || c.x > 505) c.vx = -c.vx;
+          c.x = Math.max(0.85 * c.r, Math.min(545 - 0.85 * c.r, c.x));
         }
         if (c.dead) { c.dead -= dt; if (c.dead <= 0) clouds.splice(i, 1); }
         else if (c.y < 300) clouds.splice(i, 1); // 不进顶部计时区
@@ -101,7 +94,6 @@ export function createScene() {
     },
     onPointer: function (type, p) {
       if (type !== 'pointerdown') return;
-      if (state === 'pause') { state = 'play'; return; }
       if (state !== 'play' && hitToggle(p)) return;
       if (state === 'ready') {
         const mat = hitMaterial(p);
@@ -134,7 +126,7 @@ export function createScene() {
         drawButton(ctx, startBtn, '开始捏');
         if (game.store.best > 0) { ctx.fillStyle = '#33688f'; ctx.font = '38px sans-serif'; ctx.fillText('最高 ' + game.store.best + ' 分', CX, 1225); }
         drawMaterials(ctx);
-      } else if (state === 'play' || state === 'pause') {
+      } else if (state === 'play') {
         if (rainbow > 0) drawRainbow(ctx, CX, 760, 330, Math.min(0.85, rainbow));
         for (const c of clouds) drawCloud(ctx, c.st, c.x, c.y, c.r, c.gold, false, combo >= 10);
         drawParticles(ctx, particles);
@@ -156,16 +148,10 @@ export function createScene() {
           ctx.fillStyle = '#e89b00'; ctx.font = 'bold 46px sans-serif';
           ctx.fillText(combo + ' 连击', CX, 315);
         }
-        if (state === 'pause') {
-          ctx.fillStyle = 'rgba(20,50,80,0.45)'; ctx.fillRect(0, 0, 720, 1560);
-          ctx.fillStyle = '#ffffff'; ctx.font = 'bold 72px sans-serif';
-          ctx.fillText('已暂停', CX, 700);
-          ctx.font = '42px sans-serif'; ctx.fillText('点一下继续', CX, 790);
-        }
       } else {
         drawPoster(ctx, 0, 0, 1, stats(), t, newBest);
         drawButton(ctx, againBtn, '再来一局');
-        drawButton(ctx, posterBtn, posterErr ? '海报生成失败' : '生成海报', '#4da3ff');
+        drawButton(ctx, posterBtn, saved ? '已导出海报' : '保存海报', '#4da3ff');
       }
     },
     _state: function () {
@@ -174,49 +160,20 @@ export function createScene() {
     _start: start, _hitFirst: function () { const c = clouds.find(function (o) { return !o.dead; }); if (c) hitCloud(c, { x: c.x, y: c.y }); return !!c; }
   };
   function savePoster() {
-    // 生成 9:16 海报（1080×1920），用全屏图片展示，提示长按保存。
-    // 不显示“已保存”：是否存下由系统决定，这里无法确认。平台官方分享能力核验后再接入。
-    let url;
+    // 降级方案：离屏 Canvas 导出 PNG 下载。平台官方分享能力未核验，不伪造。
     try {
       const c = document.createElement('canvas');
-      c.width = 1080; c.height = 1920;
+      c.width = 900; c.height = 1350;
       const g = c.getContext('2d');
-      g.scale(1.8, 1.8);
+      g.scale(1.5, 1.5);
       drawPoster(g, 0, 0, 1, stats(), 0, newBest, true);
-      url = c.toDataURL('image/png');
-    } catch (e) { posterErr = true; return; }
-    posterErr = false;
-    showPoster(url, score);
+      const a = document.createElement('a');
+      a.download = 'nie-nie-cloud-' + score + '.png';
+      a.href = c.toDataURL('image/png');
+      a.click();
+      saved = true;
+    } catch (e) { saved = false; }
   }
-}
-function closePoster() {
-  const old = document.getElementById('poster-overlay');
-  if (old) old.remove();
-}
-function showPoster(url, score) {
-  closePoster();
-  const box = document.createElement('div');
-  box.id = 'poster-overlay';
-  box.style.cssText = 'position:fixed;inset:0;z-index:10;background:rgba(20,50,80,0.9);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));box-sizing:border-box;font-family:sans-serif;';
-  const img = new Image();
-  img.src = url; img.alt = '捏捏云朵成绩海报';
-  img.style.cssText = 'max-width:86vw;max-height:70vh;border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,0.25);-webkit-touch-callout:default;user-select:auto;';
-  const tip = document.createElement('div');
-  tip.textContent = '长按图片保存到相册';
-  tip.style.cssText = 'color:#fff;font-size:17px;';
-  const row = document.createElement('div');
-  row.style.cssText = 'display:flex;gap:12px;';
-  const btn = 'min-width:120px;min-height:48px;border-radius:24px;border:0;font-size:17px;font-weight:bold;display:flex;align-items:center;justify-content:center;text-decoration:none;';
-  const dl = document.createElement('a');
-  dl.href = url; dl.download = 'nie-nie-cloud-' + score + '.png'; dl.textContent = '下载图片';
-  dl.style.cssText = btn + 'background:#4da3ff;color:#fff;';
-  const close = document.createElement('button');
-  close.type = 'button'; close.textContent = '关闭';
-  close.style.cssText = btn + 'background:#fff;color:#1d4e79;';
-  close.addEventListener('click', closePoster);
-  row.append(dl, close);
-  box.append(img, tip, row);
-  document.body.appendChild(box);
 }
 // 结算海报：600×900 设计区（导出时放大），含全部真实数据
 export function drawPoster(ctx, ox, oy, s, st, t, newBest, standalone) {
@@ -224,14 +181,13 @@ export function drawPoster(ctx, ox, oy, s, st, t, newBest, standalone) {
   ctx.save();
   ctx.translate(ox, oy); ctx.scale(s, s);
   if (standalone) { // 海报自带背景
-    const g = ctx.createLinearGradient(0, 0, 0, 1067);
+    const g = ctx.createLinearGradient(0, 0, 0, 900);
     g.addColorStop(0, '#a8ddff'); g.addColorStop(1, '#eaf9ff');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 600, 1067);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 600, 900);
   }
   ctx.fillStyle = 'rgba(255,255,255,0.96)';
-  if (standalone) roundRect(ctx, 45, 45, 510, 977, 48); else roundRect(ctx, 45, 235, 510, 810, 48);
-  ctx.fill();
-  const top = standalone ? 125 : 235; // 海报为 600×1067（9:16），内容整体下移
+  roundRect(ctx, 45, standalone ? 45 : 235, 510, 810, 48); ctx.fill();
+  const top = standalone ? 45 : 235;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = '#1d4e79'; ctx.font = 'bold 64px sans-serif';
   ctx.fillText('捏捏云朵', CX, top + 95);
@@ -246,6 +202,5 @@ export function drawPoster(ctx, ox, oy, s, st, t, newBest, standalone) {
   ctx.font = '38px sans-serif';
   ctx.fillText('捏了 ' + st.clicks + ' 下 · 最高连击 ' + st.maxCombo + ' · 金云 ' + st.gold, CX, top + 710);
   ctx.fillText('个人最高 ' + game.store.best + ' 分' + (newBest ? ' · 新纪录！' : ''), CX, top + 765);
-  if (standalone) { ctx.font = '30px sans-serif'; ctx.fillStyle = '#7fa6c4'; ctx.fillText('捏一下，烦恼少一点', CX, 965); }
   ctx.restore();
 }

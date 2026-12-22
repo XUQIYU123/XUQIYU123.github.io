@@ -2,7 +2,7 @@
 import { CX, game, saveStore, createCloudState, pokeCloud, holdCloud, releaseCloud, updateCloud, drawCloud, drawSky, drawRainbow, playSound, vibrate, makeParticles, tickParticles, drawParticles, drawToggles, hitToggle, drawMaterials, hitMaterial } from '../shared.js';
 export function createScene() {
   let t = 0, particles = [], pop = 0, bunny = 0, rainbow = 0, downId = null;
-  const cx = CX, cy = 760, r = 195;
+  const cx = CX, cy = 780, r = 215;
   const cloud = createCloudState(game.store.material);
   function syncMaterial() { cloud.material = game.store.material; }
   return {

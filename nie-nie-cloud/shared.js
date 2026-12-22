@@ -1,10 +1,11 @@
 // 捏捏云朵 V1.0：共享状态、存档、材质、云朵形变、画法、音效振动。原创代码与美术。
+import { SPRITE_COTTON, SPRITE_MARSHMALLOW, SPRITE_JELLY, SPRITE_GOLD } from './sprites.js';
 export const W = 720, H = 1560, CX = 300; // 内容区居中 x≈300，右侧留平台 UI 安全区
 
 export const MATERIALS = {
-  cotton:     { name: '棉花云',   body: '#ffffff', shade: '#dcefff', cheek: 'rgba(255,150,170,0.75)', particle: '255,255,255', stiff: 270, damp: 18, deform: 1.0,   goldBody: '#ffd94d', goldShade: '#f2b705' },
-  marshmallow:{ name: '棉花糖云', body: '#ffe3ee', shade: '#ffc2d9', cheek: 'rgba(255,110,160,0.8)',  particle: '255,160,200', stiff: 144, damp: 14.4, deform: 1.25, goldBody: '#ffd94d', goldShade: '#f2b705' },
-  jelly:      { name: '果冻云',   body: '#d9f4ff', shade: '#a8e2ff', cheek: 'rgba(120,190,255,0.8)',  particle: '140,210,255', stiff: 400, damp: 14, deform: 0.9,   goldBody: '#ffd94d', goldShade: '#f2b705' }
+  cotton:     { name: '棉花云',   body: '#ffffff', shade: '#dcefff', cheek: 'rgba(255,150,170,0.75)', particle: '255,255,255', stiff: 120, damp: 10, deform: 1.0,  goldBody: '#ffd94d', goldShade: '#f2b705' },
+  marshmallow:{ name: '棉花糖云', body: '#ffe3ee', shade: '#ffc2d9', cheek: 'rgba(255,110,160,0.8)',  particle: '255,160,200', stiff: 260, damp: 11, deform: 1.3, goldBody: '#ffd94d', goldShade: '#f2b705' },
+  jelly:      { name: '果冻云',   body: '#d9f4ff', shade: '#a8e2ff', cheek: 'rgba(120,190,255,0.8)',  particle: '140,210,255', stiff: 170, damp: 7, deform: 0.95,  goldBody: '#ffd94d', goldShade: '#f2b705' }
 };
 
 // ---------- 存档（损坏可恢复，旧版 cloud-best 自动迁移） ----------
@@ -25,7 +26,7 @@ export function parseStore(raw, legacyBest) {
   if (lb > d.best) d.best = lb;
   return d;
 }
-export const game = { squishes: 0, store: null, lowFx: false }; // lowFx：帧率持续偏低时自动降低特效
+export const game = { squishes: 0, store: null };
 try { game.store = parseStore(localStorage.getItem(KEY), localStorage.getItem('cloud-best')); }
 catch (e) { game.store = parseStore(null, 0); }
 let saveTimer = 0;
@@ -43,7 +44,7 @@ export function saveBest(score) {
 // ---------- 音效（离线 MP3，池化防堆积，可关） ----------
 const pools = {}, lastPlay = {};
 import { SOUNDS } from './sounds.js';
-function soundSrc(name) { return SOUNDS[name]; } // Pages 版内嵌音效
+function soundSrc(name) { return SOUNDS[name]; }
 export function playSound(name) {
   if (!game.store.sound) return;
   const now = Date.now();
@@ -87,16 +88,13 @@ for (let i = 0; i < N; i++) {
 export function createCloudState(material) {
   return { material: material || 'cotton', dents: [], squash: 0, squashVel: 0, hold: null, expr: 0 };
 }
-// 弹簧参数（阻尼比 ζ = damp / (2√stiff)）：棉花云 ζ≈0.55 过冲约 13%；棉花糖云更深更慢；果冻云 ζ≈0.35 更弹、有果冻晃动。
-// 按压分两段：同一帧先凹下 40%（即时反馈），再用 PRESS 秒按到峰值，之后交给弹簧回弹。
-const PRESS = 0.07;
 export function pokeCloud(st, angle, strength) {
   const m = MATERIALS[st.material] || MATERIALS.cotton;
   const amp = Math.min(0.48, 0.37 * (strength || 1) * m.deform);
   let best = null;
   for (const d of st.dents) if (Math.abs(angDiff(d.a, angle)) < 0.5) { best = d; break; }
-  if (best) { best.peak = Math.min(0.5, Math.max(best.amp, 0) + amp * 0.7); best.press = PRESS; best.a = angle; best.amp = Math.max(best.amp, best.peak * 0.4); best.vel = 0; }
-  else if (st.dents.length < 6) st.dents.push({ a: angle, amp: amp * 0.4, vel: 0, peak: amp, press: PRESS });
+  if (best) { best.amp = Math.min(0.5, best.amp + amp * 0.7); best.vel = 0; best.a = angle; }
+  else if (st.dents.length < 6) st.dents.push({ a: angle, amp: amp, vel: 0 });
   st.squashVel += 2.6 * (strength || 1);
   st.expr = 1;
 }
@@ -106,12 +104,6 @@ export function updateCloud(st, dt) {
   const m = MATERIALS[st.material] || MATERIALS.cotton;
   for (let i = st.dents.length - 1; i >= 0; i--) {
     const d = st.dents[i];
-    if (d.press > 0) { // 按下阶段：快速逼近峰值
-      d.press -= dt;
-      d.amp += (d.peak - d.amp) * Math.min(1, dt * 30);
-      d.vel = 0;
-      continue;
-    }
     const target = (st.hold !== null && Math.abs(angDiff(d.a, st.hold)) < 0.6) ? 0.16 * m.deform : 0;
     d.vel += ((target - d.amp) * m.stiff - d.vel * m.damp) * dt;
     d.amp += d.vel * dt;
@@ -140,7 +132,76 @@ export function cloudOutline(st, x, y, r) {
   }
   return pts;
 }
+
+// ---------- 精灵云（Premium 3D Plush 生图 + 网格变形） ----------
+const SPRITES = {};
+try {
+  const srcs = { cotton: SPRITE_COTTON, marshmallow: SPRITE_MARSHMALLOW, jelly: SPRITE_JELLY, gold: SPRITE_GOLD };
+  for (const k in srcs) { const im = new Image(); im.src = srcs[k]; SPRITES[k] = im; }
+} catch (e) {}
+export function spriteReady(key) { const im = SPRITES[key]; return !!(im && im.complete && im.naturalWidth > 0); }
+// 顶点位移场：凹陷按角度高斯衰减、半径 rho^2.2 衰减、总位移 cap，防纹理翻折
+export function warpPoint(st, u, v) {
+  const sx = 1 + st.squash * 0.14, sy = 1 - st.squash * 0.18;
+  let x = u * sx, y = v * sy;
+  const rho = Math.min(1, Math.hypot(u, v / 0.72));
+  const ang = Math.atan2(v / 0.72, u);
+  let inward = 0;
+  for (const d of st.dents) { const dd = angDiff(ang, d.a); inward += d.amp * Math.exp(-(dd * dd) / 0.45); }
+  inward = Math.min(0.22, inward * 0.55) * Math.pow(rho, 2.2);
+  x -= Math.cos(ang) * inward; y -= Math.sin(ang) * inward * 0.72;
+  if (st.material === 'jelly') y += Math.sin(u * 5 + st.squash * 9) * 0.012 * Math.abs(st.squash) * 4; // 果冻波纹
+  return { x: x, y: y };
+}
+function tri(ctx, img, s0, s1, s2, d0, d1, d2) {
+  const den = (s1.y - s2.y) * (s0.x - s2.x) + (s2.x - s1.x) * (s0.y - s2.y);
+  if (!den) return;
+  const a = ((s1.y - s2.y) * (d0.x - d2.x) + (s2.x - s1.x) * (d0.y - d2.y)) / den;
+  const b = ((s1.y - s2.y) * (d0.y - d2.y) + (s2.x - s1.x) * (d0.x - d2.x)) / den;
+  const c = ((s2.y - s0.y) * (d0.x - d2.x) + (s0.x - s2.x) * (d0.y - d2.y)) / den;
+  const d = ((s2.y - s0.y) * (d0.y - d2.y) + (s0.x - s2.x) * (d0.x - d2.x)) / den;
+  const e = d2.x - a * s2.x - c * s2.y, f = d2.y - b * s2.x - d * s2.y;
+  ctx.save();
+  ctx.beginPath();
+  const gx = (d0.x + d1.x + d2.x) / 3, gy = (d0.y + d1.y + d2.y) / 3;
+  for (const q of [d0, d1, d2]) { const px = gx + (q.x - gx) * 1.03, py = gy + (q.y - gy) * 1.03; if (q === d0) ctx.moveTo(px, py); else ctx.lineTo(px, py); }
+  ctx.closePath(); ctx.clip();
+  ctx.transform(a, b, c, d, e, f);
+  ctx.drawImage(img, 0, 0);
+  ctx.restore();
+}
 export function drawCloud(ctx, st, x, y, r, gold, blink, happy) {
+  const key = gold ? 'gold' : st.material;
+  if (!spriteReady(key)) { drawCloudVector(ctx, st, x, y, r, gold, blink, happy); return; }
+  const img = SPRITES[key];
+  const w = r * 2.05, h = w * img.naturalHeight / img.naturalWidth;
+  ctx.save();
+  ctx.fillStyle = 'rgba(60,110,160,0.18)';
+  ctx.beginPath(); ctx.ellipse(x, y + h * 0.46, w * 0.34 * (1 + st.squash * 0.2), r * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+  const active = st.dents.length > 0 || Math.abs(st.squash) > 0.02;
+  if (!active || game.lowFx) {
+    const sx = 1 + st.squash * 0.14, sy = 1 - st.squash * 0.18;
+    ctx.drawImage(img, x - w * sx / 2, y - h * sy / 2, w * sx, h * sy);
+  } else {
+    const GX = r > 140 ? 10 : 7, GY = r > 140 ? 8 : 6, pts = [];
+    for (let j = 0; j <= GY; j++) { pts.push([]); for (let i = 0; i <= GX; i++) {
+      const u = i / GX * 2 - 1, v = (j / GY * 2 - 1) * 0.72;
+      const wp = warpPoint(st, u, v);
+      pts[j].push({ x: x + wp.x * w / 2, y: y + wp.y * (h / 1.44) });
+    } }
+    for (let j = 0; j < GY; j++) for (let i = 0; i < GX; i++) {
+      const s00 = { x: i / GX * img.naturalWidth, y: j / GY * img.naturalHeight };
+      const s10 = { x: (i + 1) / GX * img.naturalWidth, y: s00.y };
+      const s01 = { x: s00.x, y: (j + 1) / GY * img.naturalHeight };
+      const s11 = { x: s10.x, y: s01.y };
+      tri(ctx, img, s00, s10, s01, pts[j][i], pts[j][i + 1], pts[j + 1][i]);
+      tri(ctx, img, s10, s11, s01, pts[j][i + 1], pts[j + 1][i + 1], pts[j + 1][i]);
+    }
+  }
+  if (gold) { ctx.fillStyle = '#fff3b0'; ctx.font = 'bold ' + Math.round(r * 0.42) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('★', x + w * 0.36, y - h * 0.38); }
+  ctx.restore();
+}
+function drawCloudVector(ctx, st, x, y, r, gold, blink, happy) {
   const m = MATERIALS[st.material] || MATERIALS.cotton;
   const pts = cloudOutline(st, x, y, r);
   ctx.save();
@@ -188,35 +249,14 @@ export function drawCloud(ctx, st, x, y, r, gold, blink, happy) {
 }
 
 // ---------- 背景 ----------
-// 静态部分（渐变、太阳、山坡）按当前缩放画一次缓存，每帧只贴图，省掉整屏渐变填充。
-// 缓存比设计区左右各宽 SKY_PAD，屏幕比设计区宽时两侧也是天空，不会露出色带。
-const SKY_PAD = 240;
-let skyCache = null, skyScale = 0;
-function skyBase(s) {
-  if (skyCache && skyScale === s) return skyCache;
-  const c = document.createElement('canvas');
-  c.width = Math.ceil((W + SKY_PAD * 2) * s); c.height = Math.ceil(H * s);
-  const g2 = c.getContext('2d');
-  g2.scale(s, s);
-  g2.translate(SKY_PAD, 0);
-  const g = g2.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#a8ddff'); g.addColorStop(0.55, '#cdefff'); g.addColorStop(1, '#eaf9ff');
-  g2.fillStyle = g; g2.fillRect(-SKY_PAD, 0, W + SKY_PAD * 2, H);
-  g2.fillStyle = 'rgba(255,243,176,0.5)';
-  g2.beginPath(); g2.arc(120, 170, 105, 0, Math.PI * 2); g2.fill();
-  g2.fillStyle = '#fff3b0';
-  g2.beginPath(); g2.arc(120, 170, 66, 0, Math.PI * 2); g2.fill();
-  g2.fillStyle = '#8fd0a8';
-  g2.beginPath(); g2.ellipse(90, H + 70, 430, 200, 0, 0, Math.PI * 2); g2.fill();
-  g2.fillStyle = '#74c292';
-  g2.beginPath(); g2.ellipse(640, H + 90, 430, 220, 0, 0, Math.PI * 2); g2.fill();
-  skyCache = c; skyScale = s;
-  return c;
-}
 export function drawSky(ctx, t) {
-  const s = ctx.getTransform ? Math.round(ctx.getTransform().a * 100) / 100 : 1;
-  ctx.drawImage(skyBase(s || 1), -SKY_PAD, 0, W + SKY_PAD * 2, H);
-  if (game.lowFx) return; // 低性能模式：只保留静态天空
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#7ec8ff'); g.addColorStop(0.45, '#bfe9ff'); g.addColorStop(0.8, '#e8f7ff'); g.addColorStop(1, '#fff3e0');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,243,176,0.5)';
+  ctx.beginPath(); ctx.arc(120, 170, 105, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff3b0';
+  ctx.beginPath(); ctx.arc(120, 170, 66, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.8)';
   for (let i = 0; i < 14; i++) {
     const sx = (i * 173) % 640 + 30, sy = (i * 211) % 700 + 90;
@@ -240,6 +280,10 @@ export function drawSky(ctx, t) {
     ctx.moveTo(bx - 24, by + flap); ctx.quadraticCurveTo(bx - 8, by - 8, bx, by);
     ctx.quadraticCurveTo(bx + 8, by - 8, bx + 24, by + flap); ctx.stroke();
   }
+  ctx.fillStyle = '#8fd0a8';
+  ctx.beginPath(); ctx.ellipse(90, H + 70, 430, 200, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#74c292';
+  ctx.beginPath(); ctx.ellipse(640, H + 90, 430, 220, 0, 0, Math.PI * 2); ctx.fill();
 }
 
 // ---------- UI / 粒子 ----------
@@ -264,7 +308,7 @@ const PARTICLE_CAP = 150;
 export function makeParticles(list, x, y, kind, count) {
   const m = MATERIALS[game.store.material] || MATERIALS.cotton;
   const rgb = kind === 'gold' ? '255,190,40' : kind === 'rainbow' ? null : m.particle;
-  const n = Math.round((count || 14) * (game.lowFx ? 0.5 : 1));
+  const n = count || 14;
   for (let i = 0; i < n && list.length < PARTICLE_CAP; i++) {
     const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 280;
     list.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 130, life: 0.75, r: 6 + Math.random() * 10, rgb: rgb, star: kind !== 'normal', hue: Math.floor(Math.random() * 360) });
@@ -331,8 +375,8 @@ export function drawMaterials(ctx) {
     const m = MATERIALS[b.key], on = game.store.material === b.key;
     ctx.fillStyle = on ? '#1d4e79' : 'rgba(255,255,255,0.85)';
     roundRect(ctx, b.x, b.y, b.w, b.h, 28); ctx.fill();
-    ctx.fillStyle = m.body;
-    ctx.beginPath(); ctx.ellipse(b.x + b.w / 2, b.y + 34, 30, 19, 0, 0, Math.PI * 2); ctx.fill();
+    if (spriteReady(b.key)) ctx.drawImage(SPRITES[b.key], b.x + 14, b.y + 2, b.w - 28, 52);
+    else { ctx.fillStyle = m.body; ctx.beginPath(); ctx.ellipse(b.x + b.w / 2, b.y + 34, 30, 19, 0, 0, Math.PI * 2); ctx.fill(); }
     ctx.fillStyle = on ? '#ffffff' : '#33688f';
     ctx.font = 'bold 27px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(m.name, b.x + b.w / 2, b.y + 70);
