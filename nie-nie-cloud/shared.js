@@ -2,9 +2,9 @@
 export const W = 720, H = 1560, CX = 300; // 内容区居中 x≈300，右侧留平台 UI 安全区
 
 export const MATERIALS = {
-  cotton:     { name: '棉花云',   body: '#ffffff', shade: '#dcefff', cheek: 'rgba(255,150,170,0.75)', particle: '255,255,255', stiff: 150, damp: 9,  deform: 1.0,  goldBody: '#ffd94d', goldShade: '#f2b705' },
-  marshmallow:{ name: '棉花糖云', body: '#ffe3ee', shade: '#ffc2d9', cheek: 'rgba(255,110,160,0.8)',  particle: '255,160,200', stiff: 95,  damp: 7,  deform: 1.25, goldBody: '#ffd94d', goldShade: '#f2b705' },
-  jelly:      { name: '果冻云',   body: '#d9f4ff', shade: '#a8e2ff', cheek: 'rgba(120,190,255,0.8)',  particle: '140,210,255', stiff: 210, damp: 6,  deform: 0.9,  goldBody: '#ffd94d', goldShade: '#f2b705' }
+  cotton:     { name: '棉花云',   body: '#ffffff', shade: '#dcefff', cheek: 'rgba(255,150,170,0.75)', particle: '255,255,255', stiff: 270, damp: 18, deform: 1.0,   goldBody: '#ffd94d', goldShade: '#f2b705' },
+  marshmallow:{ name: '棉花糖云', body: '#ffe3ee', shade: '#ffc2d9', cheek: 'rgba(255,110,160,0.8)',  particle: '255,160,200', stiff: 144, damp: 14.4, deform: 1.25, goldBody: '#ffd94d', goldShade: '#f2b705' },
+  jelly:      { name: '果冻云',   body: '#d9f4ff', shade: '#a8e2ff', cheek: 'rgba(120,190,255,0.8)',  particle: '140,210,255', stiff: 400, damp: 14, deform: 0.9,   goldBody: '#ffd94d', goldShade: '#f2b705' }
 };
 
 // ---------- 存档（损坏可恢复，旧版 cloud-best 自动迁移） ----------
@@ -25,7 +25,7 @@ export function parseStore(raw, legacyBest) {
   if (lb > d.best) d.best = lb;
   return d;
 }
-export const game = { squishes: 0, store: null };
+export const game = { squishes: 0, store: null, lowFx: false }; // lowFx：帧率持续偏低时自动降低特效
 try { game.store = parseStore(localStorage.getItem(KEY), localStorage.getItem('cloud-best')); }
 catch (e) { game.store = parseStore(null, 0); }
 let saveTimer = 0;
@@ -87,13 +87,16 @@ for (let i = 0; i < N; i++) {
 export function createCloudState(material) {
   return { material: material || 'cotton', dents: [], squash: 0, squashVel: 0, hold: null, expr: 0 };
 }
+// 弹簧参数（阻尼比 ζ = damp / (2√stiff)）：棉花云 ζ≈0.55 过冲约 13%；棉花糖云更深更慢；果冻云 ζ≈0.35 更弹、有果冻晃动。
+// 按压分两段：同一帧先凹下 40%（即时反馈），再用 PRESS 秒按到峰值，之后交给弹簧回弹。
+const PRESS = 0.07;
 export function pokeCloud(st, angle, strength) {
   const m = MATERIALS[st.material] || MATERIALS.cotton;
   const amp = Math.min(0.48, 0.37 * (strength || 1) * m.deform);
   let best = null;
   for (const d of st.dents) if (Math.abs(angDiff(d.a, angle)) < 0.5) { best = d; break; }
-  if (best) { best.amp = Math.min(0.5, best.amp + amp * 0.7); best.vel = 0; best.a = angle; }
-  else if (st.dents.length < 6) st.dents.push({ a: angle, amp: amp, vel: 0 });
+  if (best) { best.peak = Math.min(0.5, Math.max(best.amp, 0) + amp * 0.7); best.press = PRESS; best.a = angle; best.amp = Math.max(best.amp, best.peak * 0.4); best.vel = 0; }
+  else if (st.dents.length < 6) st.dents.push({ a: angle, amp: amp * 0.4, vel: 0, peak: amp, press: PRESS });
   st.squashVel += 2.6 * (strength || 1);
   st.expr = 1;
 }
@@ -103,6 +106,12 @@ export function updateCloud(st, dt) {
   const m = MATERIALS[st.material] || MATERIALS.cotton;
   for (let i = st.dents.length - 1; i >= 0; i--) {
     const d = st.dents[i];
+    if (d.press > 0) { // 按下阶段：快速逼近峰值
+      d.press -= dt;
+      d.amp += (d.peak - d.amp) * Math.min(1, dt * 30);
+      d.vel = 0;
+      continue;
+    }
     const target = (st.hold !== null && Math.abs(angDiff(d.a, st.hold)) < 0.6) ? 0.16 * m.deform : 0;
     d.vel += ((target - d.amp) * m.stiff - d.vel * m.damp) * dt;
     d.amp += d.vel * dt;
@@ -179,14 +188,32 @@ export function drawCloud(ctx, st, x, y, r, gold, blink, happy) {
 }
 
 // ---------- 背景 ----------
-export function drawSky(ctx, t) {
-  const g = ctx.createLinearGradient(0, 0, 0, H);
+// 静态部分（渐变、太阳、山坡）按当前缩放画一次缓存，每帧只贴图，省掉整屏渐变填充
+let skyCache = null, skyScale = 0;
+function skyBase(s) {
+  if (skyCache && skyScale === s) return skyCache;
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(W * s); c.height = Math.ceil(H * s);
+  const g2 = c.getContext('2d');
+  g2.scale(s, s);
+  const g = g2.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, '#a8ddff'); g.addColorStop(0.55, '#cdefff'); g.addColorStop(1, '#eaf9ff');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = 'rgba(255,243,176,0.5)';
-  ctx.beginPath(); ctx.arc(120, 170, 105, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#fff3b0';
-  ctx.beginPath(); ctx.arc(120, 170, 66, 0, Math.PI * 2); ctx.fill();
+  g2.fillStyle = g; g2.fillRect(0, 0, W, H);
+  g2.fillStyle = 'rgba(255,243,176,0.5)';
+  g2.beginPath(); g2.arc(120, 170, 105, 0, Math.PI * 2); g2.fill();
+  g2.fillStyle = '#fff3b0';
+  g2.beginPath(); g2.arc(120, 170, 66, 0, Math.PI * 2); g2.fill();
+  g2.fillStyle = '#8fd0a8';
+  g2.beginPath(); g2.ellipse(90, H + 70, 430, 200, 0, 0, Math.PI * 2); g2.fill();
+  g2.fillStyle = '#74c292';
+  g2.beginPath(); g2.ellipse(640, H + 90, 430, 220, 0, 0, Math.PI * 2); g2.fill();
+  skyCache = c; skyScale = s;
+  return c;
+}
+export function drawSky(ctx, t) {
+  const s = ctx.getTransform ? Math.round(ctx.getTransform().a * 100) / 100 : 1;
+  ctx.drawImage(skyBase(s || 1), 0, 0, W, H);
+  if (game.lowFx) return; // 低性能模式：只保留静态天空
   ctx.fillStyle = 'rgba(255,255,255,0.8)';
   for (let i = 0; i < 14; i++) {
     const sx = (i * 173) % 640 + 30, sy = (i * 211) % 700 + 90;
@@ -210,10 +237,6 @@ export function drawSky(ctx, t) {
     ctx.moveTo(bx - 24, by + flap); ctx.quadraticCurveTo(bx - 8, by - 8, bx, by);
     ctx.quadraticCurveTo(bx + 8, by - 8, bx + 24, by + flap); ctx.stroke();
   }
-  ctx.fillStyle = '#8fd0a8';
-  ctx.beginPath(); ctx.ellipse(90, H + 70, 430, 200, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#74c292';
-  ctx.beginPath(); ctx.ellipse(640, H + 90, 430, 220, 0, 0, Math.PI * 2); ctx.fill();
 }
 
 // ---------- UI / 粒子 ----------
@@ -234,11 +257,11 @@ export function drawButton(ctx, b, label, color) {
   ctx.fillText(label, b.x + b.w / 2, b.y + b.h / 2 + 2);
 }
 export function inRect(p, b) { return p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h; }
-const PARTICLE_CAP = 220;
+const PARTICLE_CAP = 150;
 export function makeParticles(list, x, y, kind, count) {
   const m = MATERIALS[game.store.material] || MATERIALS.cotton;
   const rgb = kind === 'gold' ? '255,190,40' : kind === 'rainbow' ? null : m.particle;
-  const n = count || 14;
+  const n = Math.round((count || 14) * (game.lowFx ? 0.5 : 1));
   for (let i = 0; i < n && list.length < PARTICLE_CAP; i++) {
     const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 280;
     list.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 130, life: 0.75, r: 6 + Math.random() * 10, rgb: rgb, star: kind !== 'normal', hue: Math.floor(Math.random() * 360) });
