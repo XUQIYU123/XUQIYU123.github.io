@@ -370,10 +370,11 @@ export const toggleBtns = {
   sound: { x: 36, y: 120, w: 92, h: 92 },
   vibrate: { x: 144, y: 120, w: 92, h: 92 }
 };
-export function drawToggles(ctx) {
+// dx：整体右移（网页版挑战页左上角留给返回键）
+export function drawToggles(ctx, dx) {
   const items = [['sound', '♪', game.store.sound], ['vibrate', '≋', game.store.vibrate]];
   for (const it of items) {
-    const b = toggleBtns[it[0]];
+    const b0 = toggleBtns[it[0]], b = dx ? { x: b0.x + dx, y: b0.y, w: b0.w, h: b0.h } : b0;
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     roundRect(ctx, b.x, b.y, b.w, b.h, 28); ctx.fill();
     ctx.fillStyle = it[2] ? '#1d4e79' : '#b9c9d6';
@@ -385,7 +386,8 @@ export function drawToggles(ctx) {
     }
   }
 }
-export function hitToggle(p) {
+export function hitToggle(p, dx) {
+  if (dx) p = { x: p.x - dx, y: p.y };
   if (inRect(p, toggleBtns.sound)) { game.store.sound = !game.store.sound; saveStore(true); return 'sound'; }
   if (inRect(p, toggleBtns.vibrate)) { game.store.vibrate = !game.store.vibrate; saveStore(true); if (game.store.vibrate) vibrate('combo'); return 'vibrate'; }
   return null;
