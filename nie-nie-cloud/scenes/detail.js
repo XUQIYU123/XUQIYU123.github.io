@@ -10,12 +10,21 @@ const UI_TOP = 360, FLOAT_MIN = 392;
 export function createScene() {
   let state = 'ready', t = 0, left = ROUND, score = 0, clicks = 0, goldCount = 0;
   let combo = 0, maxCombo = 0, comboLeft = 0, rainbow = 0, egg = 0, overCount = 0;
-  const EGG = 2.0; // 20 连击起（20/30/40…）的兔子彩虹，10 连击仍是手绘彩虹
+  const EGG = 2.0; // 10/20/30… 连击的兔子彩虹（图没加载好时退回手绘彩虹）
   let clouds = [], floats = [], pop = 0, newBest = false, spawnIn = 0, posterErr = false;
   const hero = createCloudState(game.store.material);
   const startBtn = { x: CX - 190, y: 1050, w: 380, h: 110 };
   const againBtn = { x: CX - 190, y: 1245, w: 380, h: 104 };
   const posterBtn = { x: CX - 190, y: 1375, w: 380, h: 92 };
+  // 网页版（没有平台 SDK）才有 game.goBack：左上角返回键，音效/振动按钮右移一格；抖音版由平台负责返回
+  const backBtn = { x: 36, y: 120, w: 92, h: 92 }, TOG_DX = 108;
+  function drawBack(ctx) {
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    roundRect(ctx, backBtn.x, backBtn.y, backBtn.w, backBtn.h, 28); ctx.fill();
+    ctx.strokeStyle = '#1d4e79'; ctx.lineWidth = 8; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const cx = backBtn.x + backBtn.w / 2 - 4, cy = backBtn.y + backBtn.h / 2;
+    ctx.beginPath(); ctx.moveTo(cx + 12, cy - 22); ctx.lineTo(cx - 10, cy); ctx.lineTo(cx + 12, cy + 22); ctx.stroke();
+  }
   function spawn() {
     // 金云：低概率，同屏最多 1 朵
     const gold = !clouds.some(function (o) { return o.gold && !o.dead; }) && Math.random() < GOLD_CHANCE;
@@ -68,13 +77,17 @@ export function createScene() {
     if (combo === 5 || combo === 10 || (combo >= 20 && combo % 10 === 0)) {
       milestone(combo, p.x, p.y);
       floats.push({ x: CX, y: 440, text: combo + ' 连击！', life: 1.0, gold: true, big: true, size: combo === 5 ? 56 : combo === 10 ? 64 : 72 });
-      if (combo >= 20 && bunnyArt()) { egg = EGG; rainbow = 0; } else if (combo >= 10) rainbow = 1.8; // 新图没到时 20 连击照旧用手绘彩虹
+      if (combo >= 10 && bunnyArt()) { egg = EGG; rainbow = 0; } else if (combo >= 10) rainbow = 1.8; // 新图没到时照旧用手绘彩虹
       playSound('gold');
     }
   }
   return {
     mount: function () { hero.material = game.store.material; warmVfx(); },
-    unmount: function () { clearVfx(); closePoster(); },
+    // 离开挑战页：进行中的这局作废（不记分），下次进来是开局前的样子
+    unmount: function () {
+      clearVfx(); closePoster();
+      state = 'ready'; clouds = []; floats = []; combo = 0; comboLeft = 0; rainbow = 0; egg = 0; left = ROUND;
+    },
     // 切后台：挑战中转为暂停，回来后由玩家点一下继续，不自动续跑
     onPause: function () { if (state === 'play') state = 'pause'; },
     onLayout: function () {},
@@ -109,7 +122,8 @@ export function createScene() {
     onPointer: function (type, p) {
       if (type !== 'pointerdown') return;
       if (state === 'pause') { state = 'play'; return; }
-      if (state !== 'play' && hitToggle(p)) return;
+      if (game.goBack && (state === 'ready' || state === 'over') && inRect(p, backBtn)) { playSound('pop1'); game.goBack(); return; }
+      if (state === 'ready' && hitToggle(p, game.goBack ? TOG_DX : 0)) return;
       if (state === 'ready') {
         const mat = hitMaterial(p);
         if (mat) { hero.material = mat; pokeCloud(hero, -Math.PI / 2, 0.8); playSound('pop1'); return; }
@@ -131,7 +145,8 @@ export function createScene() {
       drawBackdrop(ctx, state === 'over' ? 'result' : 'detail', t);
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       if (state === 'ready') {
-        drawToggles(ctx);
+        drawToggles(ctx, game.goBack ? TOG_DX : 0);
+        if (game.goBack) drawBack(ctx);
         ctx.fillStyle = '#1d4e79'; ctx.font = 'bold 84px sans-serif';
         haloText(ctx, '30秒捏云挑战', CX, 330);
         ctx.font = '40px sans-serif'; ctx.fillStyle = '#33688f';
@@ -175,6 +190,7 @@ export function createScene() {
         drawPoster(ctx, 0, 0, 1, stats(), t, newBest);
         drawButton(ctx, againBtn, '再来一局');
         drawButton(ctx, posterBtn, posterErr ? '海报生成失败' : '生成海报', '#4da3ff');
+        if (game.goBack) drawBack(ctx);
       }
     },
     _state: function () {
