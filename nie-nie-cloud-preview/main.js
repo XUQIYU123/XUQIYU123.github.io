@@ -77,7 +77,7 @@ function syncScene() {
   if (detailScene) { mount(detailScene); return; }
   if (detailLoading) return;
   detailLoading = true;
-  import('./scenes/detail.js').then(function (m) {
+  import('./scenes/detail.js?v=202612241356').then(function (m) {
     detailScene = m.createScene();
     detailLoading = false;
     if (wanted === 'detail') mount(detailScene);
