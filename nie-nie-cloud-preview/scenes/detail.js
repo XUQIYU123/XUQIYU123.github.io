@@ -256,25 +256,26 @@ export function drawPoster(ctx, ox, oy, s, st, t, newBest, standalone) {
     g.addColorStop(0, '#a8ddff'); g.addColorStop(1, '#eaf9ff');
     ctx.fillStyle = g; ctx.fillRect(0, 0, 600, 1067);
   }
+  const pcx = standalone ? 300 : CX; // 结算卡中心：页面跟 CX 居中，海报画布宽 600 中心 300
   ctx.fillStyle = 'rgba(255,255,255,0.96)';
-  if (standalone) roundRect(ctx, 45, 45, 510, 977, 48); else roundRect(ctx, 45, 235, 510, 810, 48);
+  if (standalone) roundRect(ctx, pcx - 255, 45, 510, 977, 48); else roundRect(ctx, pcx - 255, 235, 510, 810, 48);
   ctx.fill();
   const top = standalone ? 125 : 235; // 海报为 600×1067（9:16），内容整体下移
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = '#1d4e79'; ctx.font = 'bold 64px sans-serif';
-  ctx.fillText('捏捏云朵', CX, top + 95);
+  ctx.fillText('捏捏云朵', pcx, top + 95);
   const hero = createCloudState(game.store.material);
-  drawCloud(ctx, hero, CX, top + 285 + Math.sin((t || 0) * 2) * 8, 118, st.score >= 40, false, true);
+  drawCloud(ctx, hero, pcx, top + 285 + Math.sin((t || 0) * 2) * 8, 118, st.score >= 40, false, true);
   ctx.font = 'bold 118px sans-serif'; ctx.fillStyle = '#ff5d73';
-  ctx.fillText(st.score + ' 分', CX, top + 490);
+  ctx.fillText(st.score + ' 分', pcx, top + 490);
   ctx.font = 'bold 54px sans-serif'; ctx.fillStyle = '#1d4e79';
-  ctx.fillText(tt.title, CX, top + 580);
+  ctx.fillText(tt.title, pcx, top + 580);
   ctx.fillStyle = '#33688f';
   // 卡片宽 510，左右各留 24：文字放不下就缩字号（最多缩到 80%）
-  fitText(ctx, tt.copy, CX, top + 640, 36, POSTER_TEXT_W);
-  fitText(ctx, '捏了 ' + st.clicks + ' 下 · 连击 ' + st.maxCombo + ' · 金云 ' + st.gold, CX, top + 710, 38, POSTER_TEXT_W);
-  fitText(ctx, '个人最高 ' + game.store.best + ' 分' + (newBest ? ' · 新纪录！' : ''), CX, top + 765, 38, POSTER_TEXT_W);
-  if (standalone) { ctx.font = '30px sans-serif'; ctx.fillStyle = '#7fa6c4'; ctx.fillText('捏一下，烦恼少一点', CX, 965); }
+  fitText(ctx, tt.copy, pcx, top + 640, 36, POSTER_TEXT_W);
+  fitText(ctx, '捏了 ' + st.clicks + ' 下 · 连击 ' + st.maxCombo + ' · 金云 ' + st.gold, pcx, top + 710, 38, POSTER_TEXT_W);
+  fitText(ctx, '个人最高 ' + game.store.best + ' 分' + (newBest ? ' · 新纪录！' : ''), pcx, top + 765, 38, POSTER_TEXT_W);
+  if (standalone) { ctx.font = '30px sans-serif'; ctx.fillStyle = '#7fa6c4'; ctx.fillText('捏一下，烦恼少一点', pcx, 965); }
   ctx.restore();
 }
 const POSTER_TEXT_W = 510 - 48;
